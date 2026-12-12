@@ -21,6 +21,11 @@
   false is not a failure; claiming one the bench does not have is.
 - Review `frame_rate_tolerance`, `roi_tolerance_deg` and `max_clock_skew_s` against
   the bench. They decide when an accepted setting counts as actually applied.
+- Approve the `ranges:` envelope against the device's published documentation:
+  `max_distance_m`, `channels` and `max_point_time_s` bound every published point.
+  Confirm `max_point_time_s` covers the slowest frame rate in your matrix. An
+  omitted bound is reported as unchecked, so leaving one out is a decision to
+  record, not a default to inherit.
 - Decide whether the zero-copy build is in scope. `enable_agnocast` accepts one build
   per run; accepting both means running the campaign against both installations.
 - Declare `receive.multicast_ip` or `receive.udp_source_port` only after configuring

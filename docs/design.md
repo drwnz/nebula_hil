@@ -57,6 +57,30 @@ are approved per model against published documentation, which differs between mo
 treating one model's limits as another's is the error this guards against.
 Do not label a campaign exhaustive without reviewing those choices and blocked cases.
 
+Cloud acceptance works at two depths. The layout checks ask whether the message
+is well formed; the per-point checks ask whether each point is a point the driver
+could legitimately have produced. The second catches what the first cannot: a
+field read at the wrong offset, a scale applied twice, a clamp that fired. The
+strongest of these is free of any device envelope, because `add_point()` derives
+`distance` from the coordinates and normalises `azimuth` before publishing, so
+the published fields must agree with each other whatever the sensor was doing.
+The per-point timestamp is checked against its saturation ceiling for the same
+reason: `to_scan_relative_timestamp_ns()` clamps rather than wrapping, so a point
+sitting on `UINT32_MAX` reports a lost scan start, not a late firing.
+
+Each topic publishes its own contract and is checked under it, rather than having
+the inconvenient fields stripped before validation. `seyond_points` carries native
+radians and a scan-relative `uint32`; `aw_points_ex` carries centidegrees and an
+absolute double offset from the cloud stamp. Checking the extended topic as if it
+were native would have forced the angle checks off entirely, which is what the
+earlier field-stripping did.
+
+Bounds that need to know the device - maximum range, channel count, frame span -
+are declared per model under `ranges:`, approved against published documentation
+the same way the setting matrix is. An omitted bound is reported as unchecked in
+`functional_coverage` rather than defaulted to something permissive, because a
+default wide enough to be safe for every model would catch nothing on any of them.
+
 A setting is accepted and applied, and those are separate claims. The readback
 after a change only shows the sensor agreed; the stream shows whether it obeyed.
 Each live case therefore measures the published cloud alongside the readback.

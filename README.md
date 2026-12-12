@@ -16,6 +16,7 @@ calibrated, and streaming to the test host before the passive baseline can pass.
 | CLI | Device/firmware/config/status readback; each configured return/reflectance/time/rate/ROI setting; calibration downloads |
 | Settings | Every setting is checked twice: the sensor accepted it, and the stream then matches it - return types against the mode, cloud rate against the frame rate, intensity variation, point density against the ROI, sensor stamps against the host clock |
 | ROS | Shipped launch file and direct executable; all three cloud topics; layout/finite coordinates/frame/timestamp; packets; diagnostic counters; receive-endpoint reporting; rate/gap/sequence-gap/RSS budgets |
+| Point fields | Every point on every topic: intensity width, published return-type enum, per-topic angle contract, distance against the coordinates, channel/ring index, and scan-relative or absolute per-point timestamps against the frame |
 | Reception | Unicast baseline plus declared multicast group and sensor UDP source-port filtering; sensor-time stamping against live hardware, not only replay |
 | Offline Python | Real recorded packets; objects and CDR; partition invariance; reset; unsupported input rejection; native output contracts |
 | ROS/Python parity | Identical captured stream into topic-replay ROS and Python; ordered metadata/field-data hashes, excluding padding only |
@@ -101,6 +102,38 @@ recorded and never asserted; compare it against the other two modes by hand.
 `time_sync` cases run with `use_sensor_time` switched on, because host-stamped
 clouds would make every sync mode look identical. `PTP` additionally requires an
 observed `ptp_locked` diagnostic that holds for the whole observation window.
+
+### Per-Point Field Ranges
+
+Every point of every cloud on all three topics is bounds-checked, not merely the
+cloud layout. These follow from the driver's own contract and always run:
+
+- `intensity` within the reflectance width 0-255, and integral where the `aw`
+  layouts widen the wire uint8 into a float.
+- `return_type` within the published `ReturnType` enum.
+- `azimuth` within one full turn in the units that topic publishes - radians on
+  `seyond_points`, centidegrees on `aw_points_ex` - and never negative, because
+  the driver normalises before publishing. `elevation` within a vertical half turn.
+- `distance` equal to the magnitude of the published coordinates, since the driver
+  derives one from the other. A field read at the wrong offset or scale fails here.
+- Per-point timestamps: on `seyond_points` the scan-relative `uint32` must not sit
+  on its saturation ceiling, which would mean the scan start was lost rather than
+  that the sensor fired 4.29 s into the frame; on `aw_points_ex` the absolute
+  double must not precede the cloud's own stamp.
+
+Three further bounds need the device envelope, declared per model under `ranges:`
+and approved against that model's published documentation:
+
+| Bound | Checks |
+| ----- | ------ |
+| `max_distance_m` | No point beyond the model's published maximum detection range |
+| `channels` | `channel` and `ring` inside the model's channel count |
+| `max_point_time_s` | Per-point timestamps inside one frame |
+
+An omitted bound is reported as unchecked in `functional_coverage`; it is never
+assumed satisfied. The HummingbirdD1 template deliberately leaves `channels`
+undeclared, because the published channel depends on the compact item size your
+unit sends - measure it, then declare it.
 
 Declare alternative receive paths under `receive:` only when the sensor is already
 configured to use them. Multicast requires the LiDAR's own `PCS_ENV` `UDP_IP` to

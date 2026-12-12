@@ -5,7 +5,7 @@ These are framework and synthetic-interface results, not physical sensor results
 
 ## Results
 
-- 200 hardware-free unit tests pass.
+- 227 hardware-free unit tests pass.
 - Ruff lint/format, local pre-commit hooks, and staged whitespace checks pass.
 - `doctor` passes using `/usr/bin/python3`, the real Seyond configuration CLI's
   help/import path, and installed `nebula_py` bindings, without contacting hardware
@@ -32,8 +32,18 @@ These are framework and synthetic-interface results, not physical sensor results
   each with the reason and the measured value. The synthetic fixture carries a
   constant zero intensity, and the default `bench:` block records that rather than
   failing it, which is the gating behaviour working as designed.
+- The per-point range checks ran on every cloud of all three topics in the smoke
+  run and passed against the real driver: the native radian azimuth contract, the
+  extended topic's centidegree azimuth, `distance` agreeing with the published
+  coordinates, channel indices inside the FalconK bound, published return types,
+  and both per-point timestamp forms - the scan-relative `uint32` on
+  `seyond_points` and the absolute double on `aw_points_ex`. This also confirms
+  the agreement invariants were read correctly from the decoder rather than
+  assumed. Each topic is now validated under its own contract; the previous code
+  stripped `azimuth` and `elevation` from the `aw` topics before validating, which
+  silently skipped every angle check on them.
 - The combined executed-line union of unit tests and explicit ROS smoke covers
-  1070/1223 framework statements (87%) at this snapshot. This is Python framework
+  1137/1290 framework statements (88%) at this snapshot. This is Python framework
   line coverage, not native C++ coverage or exhaustive physical-feature coverage.
 
 The ROS environment emitted rcutils error-state/type-support/parser warnings during
