@@ -67,6 +67,13 @@ def test_templates_are_not_one_file_copied(make_profile):
         ("bench", {"unknown": True}),
         ("bench", {"multi_return": "yes"}),
         ("bench", {"host_traceable_clock": 1}),
+        ("ranges", []),
+        ("ranges", {"unknown": 1}),
+        ("ranges", {"max_distance_m": 0}),
+        ("ranges", {"max_distance_m": -5.0}),
+        ("ranges", {"channels": 1.5}),
+        ("ranges", {"channels": True}),
+        ("ranges", {"max_point_time_s": "fast"}),
     ],
 )
 def test_invalid_top_level(make_profile, profile_data, key, value):
@@ -189,3 +196,30 @@ def test_every_template_declares_its_bench_capabilities():
         text = path.read_text()
         for name in ("multi_return", "varied_reflectance", "roi_steering", "host_traceable_clock"):
             assert f"  {name}: " in text, f"{path} does not mention bench.{name}"
+
+
+def test_point_envelope_is_optional_and_absent_bounds_stay_absent(make_profile, profile_data):
+    """An undeclared bound must not silently become a permissive default."""
+    data = {key: value for key, value in profile_data.items() if key != "ranges"}
+    assert make_profile(data).ranges == {}
+
+
+def test_declared_point_envelope_survives_loading(make_profile, profile_data):
+    profile = make_profile(profile_data | {"ranges": {"max_distance_m": 150.0}})
+    assert profile.ranges == {"max_distance_m": 150.0}
+
+
+def test_every_template_declares_a_published_maximum_range():
+    for path in sorted(Path("profiles").glob("*.example.yaml")):
+        profile = Profile.load(path)
+        assert profile.ranges.get("max_distance_m"), f"{path} declares no max_distance_m"
+        assert profile.ranges.get("max_point_time_s"), f"{path} declares no max_point_time_s"
+
+
+def test_template_ranges_differ_per_model():
+    """One model's published envelope must never be copied onto another."""
+    distances = {
+        path.stem: Profile.load(path).ranges["max_distance_m"]
+        for path in sorted(Path("profiles").glob("*.example.yaml"))
+    }
+    assert len(set(distances.values())) == len(distances), distances

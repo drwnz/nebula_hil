@@ -21,6 +21,9 @@ RECEIVE = {"multicast_ip", "udp_source_port"}
 #: What the physical bench can demonstrate. Each false turns the matching
 #: functional check into recorded evidence instead of an assertion.
 BENCH = {"multi_return", "varied_reflectance", "roi_steering", "host_traceable_clock"}
+#: Per-point field envelope approved against the model's published documentation.
+#: An omitted bound is reported as unchecked, never assumed to be satisfied.
+RANGES = {"max_distance_m", "channels", "max_point_time_s"}
 
 
 def validate_setting(name, value):
@@ -65,6 +68,7 @@ class Profile:
             "faults",
             "receive",
             "bench",
+            "ranges",
             "ros_domain_id",
             "enable_agnocast",
             "notes",
@@ -124,6 +128,15 @@ class Profile:
             if type(bench.setdefault(name, False)) is not bool:
                 raise ValueError(f"bench.{name} must be an explicit boolean")
         data["bench"] = bench
+        ranges = data.get("ranges")
+        ranges = {} if ranges is None else ranges
+        if not isinstance(ranges, dict) or set(ranges) - RANGES:
+            raise ValueError(f"ranges accepts only {sorted(RANGES)}")
+        for name, value in ranges.items():
+            positive(value, f"ranges.{name}")
+        if "channels" in ranges and type(ranges["channels"]) is not int:
+            raise ValueError("ranges.channels must be a positive integer")
+        data["ranges"] = ranges
         domain = data.get("ros_domain_id")
         if type(domain) is not int or not 0 <= domain <= 101:
             raise ValueError("Use a dedicated ros_domain_id in 0..101")
@@ -192,6 +205,10 @@ class Profile:
     @property
     def limits(self):
         return self.data["limits"]
+
+    @property
+    def ranges(self):
+        return self.data["ranges"]
 
     @property
     def bench(self):

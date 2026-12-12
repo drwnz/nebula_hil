@@ -33,6 +33,16 @@ parameters:
 receive: {}
 #   multicast_ip: 239.192.0.10
 #   udp_source_port: 8010
+# Per-point field envelope. Every point is checked against it, so a misaligned
+# or mis-scaled field fails the case instead of reaching a consumer. Omit a bound
+# and the report says it went unchecked; it is never assumed to be satisfied.
+ranges:
+  # Falcon Kinetic datasheet: maximum detection range 500 m (250 m at 10%).
+  max_distance_m: 500.0
+  # The published channel is the block's scan_id, a 9-bit wire field.
+  channels: 512
+  # Points carry a scan-relative timestamp; one frame at 10 FPS, with margin.
+  max_point_time_s: 0.2
 # What this bench can physically demonstrate. Every setting is always checked for
 # acceptance; these say which functional checks the scene can also prove. Leave a
 # flag false and the measurement is recorded as unproven instead of asserted, so a

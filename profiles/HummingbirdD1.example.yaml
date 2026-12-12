@@ -33,6 +33,18 @@ parameters:
 receive: {}
 #   multicast_ip: 239.192.0.10
 #   udp_source_port: 8010
+# Per-point field envelope. Every point is checked against it, so a misaligned
+# or mis-scaled field fails the case instead of reaching a consumer. Omit a bound
+# and the report says it went unchecked; it is never assumed to be satisfied.
+ranges:
+  # Hummingbird D1 user manual: detection range 0.1 - 50 m.
+  max_distance_m: 50.0
+  # Left undeclared: the published channel is (scan_id % 4) * 8 plus the block
+  # channel, whose count depends on the compact item size, so the bound is 32 or
+  # 40 depending on the format your unit sends. Measure yours, then declare it.
+  # channels: 40
+  # Points carry a scan-relative timestamp; one frame at 10 FPS, with margin.
+  max_point_time_s: 0.2
 # What this bench can physically demonstrate. Every setting is always checked for
 # acceptance; these say which functional checks the scene can also prove. Leave a
 # flag false and the measurement is recorded as unproven instead of asserted, so a
