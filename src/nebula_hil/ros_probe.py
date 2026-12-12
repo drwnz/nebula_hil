@@ -229,8 +229,14 @@ class RosProbe:
             wrapper = self.directory / "acceptance.launch.xml"
             ET.ElementTree(root).write(wrapper, encoding="unicode")
             command = ["ros2", "launch", str(wrapper)]
+        # Its own session, so a `ros2 launch` parent that ignores SIGINT cannot leave
+        # the node orphaned, still holding the sensor's UDP port for the next case.
         self.process = subprocess.Popen(
-            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
         )
         self.log_thread = threading.Thread(target=self._drain_log, daemon=True)
         self.log_thread.start()
@@ -372,7 +378,7 @@ class RosProbe:
         failure = None
         try:
             if self.process:
-                stop(self.process)
+                stop(self.process, group=True)
                 self.log_thread.join(timeout=3)
                 if self.process.returncode not in (0, -signal.SIGINT, 128 + signal.SIGINT):
                     failure = RuntimeError(f"Unclean ROS shutdown: {self.process.returncode}")

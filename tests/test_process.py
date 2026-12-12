@@ -29,3 +29,45 @@ def test_lock(monkeypatch, tmp_path):
             pass
     with sensor_lock("test"):
         pass
+
+
+def test_group_stop_reaps_grandchildren(tmp_path):
+    import os
+    import signal
+    import subprocess
+    import time
+
+    from nebula_hil.process import stop
+
+    marker = tmp_path / "child.pid"
+    script = (
+        "import os,subprocess,sys,time;"
+        f"c=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);"
+        f"open({str(marker)!r},'w').write(str(c.pid));"
+        "time.sleep(60)"
+    )
+    # A parent that ignores SIGINT, exactly like a wedged `ros2 launch`.
+    parent = subprocess.Popen(
+        [
+            "python3",
+            "-c",
+            "import signal;signal.signal(signal.SIGINT,signal.SIG_IGN);exec(%r)" % script,
+        ],
+        start_new_session=True,
+    )
+    deadline = time.monotonic() + 10
+    while not marker.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    child = int(marker.read_text())
+
+    stop(parent, timeout=1, group=True)
+
+    for _ in range(100):
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+    else:
+        os.kill(child, signal.SIGKILL)
+        raise AssertionError("Grandchild survived the group stop and would hold the UDP port")
