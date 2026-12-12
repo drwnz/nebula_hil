@@ -4,6 +4,8 @@ expected_serial: REPLACE_WITH_DEVICE_SERIAL
 nebula_source: /home/drwnz/nebula_dev/nebula_seyond_stack
 python: /usr/bin/python3
 ros_domain_id: 73
+# Accept the zero-copy build as well by pointing this at an Agnocast-enabled install.
+enable_agnocast: false
 parameters:
   sensor_model: HummingbirdD1
   sensor_ip: 192.0.2.10
@@ -25,10 +27,17 @@ parameters:
   vertical_roi: 10000.0
   # Required for compact formats. Use an existing local model-matching file.
   calibration_file: ""
+# Alternative receive paths. Each needs the sensor already sending that way:
+# multicast requires the LiDAR's PCS_ENV UDP_IP set to the multicast group, which
+# this framework deliberately cannot change. Omit a value to report it as blocked.
+receive: {}
+#   multicast_ip: 239.192.0.10
+#   udp_source_port: 8010
 limits:
   observe_s: 10
   discovery_s: 20
   recovery_s: 60
+  reboot_s: 120
   fault_s: 5
   soak_s: 600
   min_clouds: 3
@@ -36,18 +45,23 @@ limits:
   max_gap_s: 3
   max_rss_mb: 1024
   max_rss_growth_mb: 128
+  max_sequence_gaps: 0
   capture_mb: 64
   command_s: 120
   restart_cycles: 5
   late_subscriber_s: 3
-# These are driver-supported candidates, NOT verified device capabilities.
-# Remove unsupported values, document why, and use hardware-approved ROI/rate values.
+# Values below are approved against the published HummingbirdD1 documentation, NOT against
+# your unit's firmware. Confirm each by readback; remove what your firmware rejects
+# and say why in notes. Values you omit are reported as blocked, never as passing.
 matrix:
   return_mode: [Single, Dual, StrongestFurthest]
-  reflectance_mode: [Intensity, Reflectivity]
-  frame_rate: [5.0, 10.0, 20.0]
+  reflectance_mode: ["None", Intensity, Reflectivity]
+  # Hummingbird D1 user manual: frame rate 10 FPS.
+  frame_rate: [10.0]
+  # 0.0 keeps the ROI centred. FOV 140 deg (H) x 100 deg (V, -50 to 50). Approve any offset against the device.
   horizontal_roi: [0.0]
   vertical_roi: [0.0]
+  # Hummingbird D1 user manual: gPTP/PTP only.
   time_sync: [Host, PTP]
 # Hooks must be idempotent absolute argv lists. No shell expansion is performed.
 # Example shape ONLY; provide your lab's actual managed switch/PDU/PTP helpers:

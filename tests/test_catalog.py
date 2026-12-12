@@ -33,7 +33,8 @@ def test_admission(case, reason):
 def test_full_plan_unique_and_faults_blocked(make_profile):
     plan = cases(make_profile(), combinations=True)
     assert len({case.name for case in plan}) == len(plan)
-    assert sum(case.name.startswith("matrix.") for case in plan) == 36
+    # FalconK: 3 return x 3 reflectance x 1 rate x 1 hroi x 1 vroi x 3 sync.
+    assert sum(case.name.startswith("matrix.") for case in plan) == 27
     assert all(case.blocked for case in plan if case.fault)
 
 

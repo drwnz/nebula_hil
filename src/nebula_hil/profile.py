@@ -17,6 +17,7 @@ SETTINGS = {
     "vertical_roi": None,
 }
 FAULTS = {"link", "power", "ptp", "control_plane"}
+RECEIVE = {"multicast_ip", "udp_source_port"}
 
 
 def validate_setting(name, value):
@@ -59,7 +60,9 @@ class Profile:
             "limits",
             "matrix",
             "faults",
+            "receive",
             "ros_domain_id",
+            "enable_agnocast",
             "notes",
         }
         if set(data) - allowed:
@@ -94,6 +97,21 @@ class Profile:
         for name in ("udp_port", "udp_message_port", "udp_status_port"):
             if type(params.get(name)) is not int or not 1 <= params[name] <= 65535:
                 raise ValueError(f"{name} must be in 1..65535")
+        if type(data.setdefault("enable_agnocast", False)) is not bool:
+            raise ValueError("enable_agnocast must be an explicit boolean")
+        receive = data.get("receive")
+        receive = {} if receive is None else receive
+        if not isinstance(receive, dict) or set(receive) - RECEIVE:
+            raise ValueError(f"receive accepts only {sorted(RECEIVE)}")
+        if "multicast_ip" in receive:
+            group = receive["multicast_ip"]
+            if not isinstance(group, str) or not ipaddress.IPv4Address(group).is_multicast:
+                raise ValueError("receive.multicast_ip must be an IPv4 group in 224.0.0.0/4")
+        if "udp_source_port" in receive:
+            port = receive["udp_source_port"]
+            if type(port) is not int or not 1 <= port <= 65535:
+                raise ValueError("receive.udp_source_port must be in 1..65535")
+        data["receive"] = receive
         domain = data.get("ros_domain_id")
         if type(domain) is not int or not 0 <= domain <= 101:
             raise ValueError("Use a dedicated ros_domain_id in 0..101")
@@ -102,6 +120,7 @@ class Profile:
             observe_s=10,
             discovery_s=20,
             recovery_s=60,
+            reboot_s=120,
             fault_s=5,
             soak_s=600,
             min_clouds=3,
@@ -109,6 +128,7 @@ class Profile:
             max_gap_s=3,
             max_rss_mb=1024,
             max_rss_growth_mb=128,
+            max_sequence_gaps=0,
             capture_mb=64,
             command_s=120,
             restart_cycles=3,
@@ -117,8 +137,12 @@ class Profile:
         if not isinstance(limits, dict) or set(limits) - defaults.keys():
             raise ValueError("Unknown limits; consult the example profile")
         limits = defaults | limits
+        gaps = limits["max_sequence_gaps"]
+        if type(gaps) is not int or gaps < 0:
+            raise ValueError("max_sequence_gaps must be a non-negative integer")
         for name, value in limits.items():
-            positive(value, name)
+            if name != "max_sequence_gaps":
+                positive(value, name)
         for name in ("min_clouds", "restart_cycles"):
             if type(limits[name]) is not int:
                 raise ValueError(f"{name} must be an integer")

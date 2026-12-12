@@ -12,6 +12,38 @@ def test_templates(model):
     assert Profile.load(path).data["model"] == model
 
 
+# Published Seyond documentation: Falcon Kinetic and Hummingbird D1 are 10 FPS,
+# Robin E1X Plus is 10 Hz, Robin-W is 10-20 FPS. Only Falcon Kinetic lists NTP.
+DOCUMENTED = {
+    "FalconK": ([10.0], ["Host", "PTP", "NTP"]),
+    "RobinW": ([10.0, 20.0], ["Host", "PTP"]),
+    "RobinE1X": ([10.0], ["Host", "PTP"]),
+    "HummingbirdD1": ([10.0], ["Host", "PTP"]),
+}
+
+
+@pytest.mark.parametrize("model", sorted(DOCUMENTED))
+def test_templates_match_documented_capabilities(model):
+    path = Path(__file__).resolve().parents[1] / f"profiles/{model}.example.yaml"
+    matrix = Profile.load(path).data["matrix"]
+    rate, sync = DOCUMENTED[model]
+    assert matrix["frame_rate"] == rate
+    assert matrix["time_sync"] == sync
+    # Every template must offer the full reflectance enum, including None.
+    assert sorted(matrix["reflectance_mode"]) == ["Intensity", "None", "Reflectivity"]
+
+
+def test_templates_are_not_one_file_copied(make_profile):
+    import yaml
+
+    root = Path(__file__).resolve().parents[1] / "profiles"
+    matrices = {
+        path.stem: yaml.safe_dump(yaml.safe_load(path.read_text())["matrix"])
+        for path in root.glob("*.example.yaml")
+    }
+    assert len(set(matrices.values())) > 1, "Per-model templates must encode per-model limits"
+
+
 @pytest.mark.parametrize(
     "key,value",
     [
@@ -25,6 +57,12 @@ def test_templates(model):
         ("parameters", []),
         ("matrix", []),
         ("faults", []),
+        ("receive", []),
+        ("receive", {"unknown": 1}),
+        ("receive", {"multicast_ip": "192.0.2.1"}),
+        ("receive", {"udp_source_port": 0}),
+        ("receive", {"udp_source_port": True}),
+        ("enable_agnocast", "true"),
     ],
 )
 def test_invalid_top_level(make_profile, profile_data, key, value):
@@ -61,6 +99,18 @@ def test_invalid_limits(make_profile, profile_data, value):
     profile_data["limits"]["observe_s"] = value
     with pytest.raises(ValueError):
         make_profile(profile_data)
+
+
+@pytest.mark.parametrize("value", [-1, 1.5, True, "0"])
+def test_invalid_sequence_gap_budget(make_profile, profile_data, value):
+    profile_data["limits"]["max_sequence_gaps"] = value
+    with pytest.raises(ValueError):
+        make_profile(profile_data)
+
+
+def test_zero_sequence_gap_budget_allowed(make_profile, profile_data):
+    profile_data["limits"]["max_sequence_gaps"] = 0
+    assert make_profile(profile_data).limits["max_sequence_gaps"] == 0
 
 
 @pytest.mark.parametrize(
