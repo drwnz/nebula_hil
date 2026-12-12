@@ -15,7 +15,9 @@ used as proof of discovery. A brief post-discovery drain permits DDS handshakes;
 acceptance still requires actual message counts. Test namespaces are unique and the
 domain is explicitly declared. There is no dependence on another node's diagnostics.
 
-Processes have finite deadlines. Driver stdout is continuously drained and bounded.
+Processes have finite deadlines, and each driver runs in its own session so a launch
+parent that ignores SIGINT cannot leave the node orphaned on the sensor's UDP port.
+Driver stdout is continuously drained and bounded.
 Timed-out worker groups are interrupted, then terminated/killed if needed. The parent
 attempts fault recovery and settings restoration separately, so one failed worker
 does not silently leave the next test running against altered conditions. Paired
@@ -28,7 +30,16 @@ Live clouds must be nonempty, structurally valid, finite, correctly framed, and
 timestamp-ordered, and meet declared rate/gap/memory ceilings. Native angular fields
 use radians; the extended Autoware output's degree-valued field is not checked as
 radians. Packet/calibration/unsupported/discard counters must remain clean during
-normal operation. Late-subscription checks establish resumed publication, not an
+normal operation, and the estimated sequence gap must stay inside a declared budget
+rather than an assumed one, so packet loss cannot pass unnoticed.
+
+The driver reports the endpoint it is actually receiving on, so acceptance checks it
+instead of trusting the configuration: `passive_udp` must agree with `setup_sensor`,
+a declared multicast run must be received on the group, a passive run on the
+configured host address, and an active setup must have had its destination confirmed
+by the sensor rather than falling back to the configured endpoint. A fallback is a
+reported failure, because an active setup that cannot confirm its destination is not
+an accepted setup. Late-subscription checks establish resumed publication, not an
 independent proof of complete physical frame geometry.
 
 Offline parity uses **the same captured payloads and recorded receive timestamps**
@@ -39,8 +50,17 @@ not sensor calibration accuracy. Capture failures block dependent acceptance.
 
 Configuration coverage has two levels: one factor at a time and an explicit optional
 Cartesian matrix. A profile describes tested firmware capability, not the driver's
-entire enum. Removing a value narrows coverage and must be justified in profile notes.
+entire enum. Removing a value narrows coverage and must be justified in profile notes;
+every enumerated value the driver accepts but the profile omits is still planned, as
+a blocked case, so narrowing is visible in the report rather than invisible. Templates
+are approved per model against published documentation, which differs between models:
+treating one model's limits as another's is the error this guards against.
 Do not label a campaign exhaustive without reviewing those choices and blocked cases.
+
+Recovery has two tiers. The sensor's own control plane can stop, start and reboot the
+device, so stream and reboot recovery need no lab infrastructure and both assert that
+the measurement configuration survived. External link, power, PTP and control-plane
+faults need paired hooks because nothing in the protocol can cause them.
 
 PTP tests require real lock before injecting grandmaster loss, an observed unlock,
 and observed relock afterward. They do not infer nanosecond accuracy from a boolean.

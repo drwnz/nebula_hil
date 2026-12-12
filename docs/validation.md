@@ -5,7 +5,7 @@ These are framework and synthetic-interface results, not physical sensor results
 
 ## Results
 
-- 104 hardware-free unit tests pass.
+- 145 hardware-free unit tests pass.
 - Ruff lint/format, local pre-commit hooks, and staged whitespace checks pass.
 - `doctor` passes using `/usr/bin/python3`, the real Seyond configuration CLI's
   help/import path, and installed `nebula_py` bindings, without contacting hardware
@@ -18,8 +18,14 @@ These are framework and synthetic-interface results, not physical sensor results
   of `seyond_points`, `aw_points`, and `aw_points_ex`, records 15 packet batches,
   and reports healthy packet diagnostics with zero invalid/unsupported/missing-
   calibration/discard counters in the measured smoke run.
+- The shipped launch route's reported receive diagnostics match the configuration
+  under test: `passive_udp` True against `setup_sensor: false`,
+  `receive_destination_ip` equal to the configured host, `destination_from_sensor`
+  False with the documented passive control-plane message, and a zero
+  `sequence_gap_estimate`. These are the values the new receive-path and sequence-gap
+  oracles assert, confirmed against the real driver rather than a mock.
 - The combined executed-line union of unit tests and explicit ROS smoke covers
-  786/968 framework statements (81.2%) at this snapshot. This is Python framework
+  895/1051 framework statements (85%) at this snapshot. This is Python framework
   line coverage, not native C++ coverage or exhaustive physical-feature coverage.
 
 The ROS environment emitted rcutils error-state/type-support/parser warnings during
@@ -37,6 +43,17 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -p pytest_cov \
 pre-commit run --all-files
 ```
 
+The union figure combines both runs under one interpreter, because the smoke test
+must use the ROS-compatible Python:
+
+```bash
+export COVERAGE_FILE=/tmp/nebula-hil-union PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
+/usr/bin/python3 -m coverage run -p --source=nebula_hil -m pytest -q
+/usr/bin/python3 -m coverage run -p --source=nebula_hil tests/ros_smoke.py \
+  --fixtures-dir <nebula_py build directory>
+/usr/bin/python3 -m coverage combine && /usr/bin/python3 -m coverage report
+```
+
 After sourcing ROS and the built stack, run the `doctor` and explicit
 `tests/ros_smoke.py` commands from the main README. Ordinary pytest never arms a
 device. Synthetic smoke only uses loopback; it does not invoke fault hooks.
@@ -44,8 +61,10 @@ device. Synthetic smoke only uses loopback; it does not invoke fault hooks.
 ## Remaining Hardware Validation
 
 No physical sensor readback, settings mutation, actual calibration download,
-grandmaster interruption, switch/PDU action, live reconnect campaign, or long
-hardware soak was run. Supply an operator-reviewed local device profile and paired
+stream stop/start, sensor reboot, grandmaster interruption, switch/PDU action,
+live reconnect campaign, or long hardware soak was run. Multicast and UDP
+source-port reception are unexercised here because loopback smoke cannot make a
+sensor stream to a group; both are reported as blocked until a bench declares them. Supply an operator-reviewed local device profile and paired
 lab recovery hooks before arming these tests. Mocked failure-path tests demonstrate
 framework control flow, not that a real device will recover from a given fault.
 

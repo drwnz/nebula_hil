@@ -8,8 +8,15 @@
 - Retain an independent management path and original configuration outside this host.
 - Approve each parameter-matrix value using the device's actual documentation and
   readback. Include all supported return/time/reflectance modes, ROI bounds and frame
-  rates; explain unsupported values in profile notes. Example matrices are not proof
-  of hardware support.
+  rates; explain unsupported values in profile notes. Template matrices follow each
+  model's published datasheet and are not proof of your unit's firmware support.
+  Read the blocked cases in `plan`: every supported value you did not select appears
+  there, and a narrowed matrix must be a decision, not an oversight.
+- Decide whether the zero-copy build is in scope. `enable_agnocast` accepts one build
+  per run; accepting both means running the campaign against both installations.
+- Declare `receive.multicast_ip` or `receive.udp_source_port` only after configuring
+  the sensor to stream that way. Multicast needs the LiDAR's `PCS_ENV` `UDP_IP`
+  changed, which this framework will not do for you.
 - Supply genuine model/device calibration, including the matching compact angle
   table. Check that passive UDP already works before enabling any mutation test.
 - Confirm host address, ports, namespace/domain, multicast topology if used, target
@@ -27,9 +34,11 @@
 3. Passive baseline, shipped launch, Python batching/CDR/reset, both timestamp
    selections, ROS replay, and calibration download checks.
 4. One-factor configuration tests, exact-network active ROS setup, and restart cycles.
-5. Approved link/control-plane/PTP/power faults with independent recovery available.
-6. Long soak and, where justified, the declared Cartesian configuration matrix.
-7. Review all JSON/JUnit/logs, blocked coverage, and restoration evidence, then
+5. Control-plane recovery: stream stop/start and reboot, confirming the measurement
+   configuration survived each. These need no switch, PDU or grandmaster.
+6. Approved link/control-plane/PTP/power faults with independent recovery available.
+7. Long soak and, where justified, the declared Cartesian configuration matrix.
+8. Review all JSON/JUnit/logs, blocked coverage, and restoration evidence, then
    independently verify the device's final configuration and streaming state.
 
 ## Additional Physical Oracles
@@ -43,8 +52,10 @@ These checks are not automatically certified by the generic runner:
 - Known-intensity/reflectivity targets for reflectance response and saturation.
 - External timing instrumentation for absolute PTP offset, grandmaster/profile
   correctness, leap/clock-step handling and inter-sensor timing.
-- A controlled network for multicast sender filtering, MTU effects, packet loss,
-  duplication, reordering, congestion, rate limits and externally observed loss counts.
+- A controlled network for MTU effects, packet loss, duplication, reordering,
+  congestion, rate limits and externally observed loss counts. The runner checks the
+  driver's own sequence-gap estimate and its reported receive endpoint, which is an
+  interface oracle, not an independent measurement of what the network delivered.
 - A redundant management path for persistent sensor IP/mask/gateway readdressing.
 - Thermal/electrical/environmental tests and optical/functional-safety certification.
 

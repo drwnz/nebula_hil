@@ -14,10 +14,11 @@ calibrated, and streaming to the test host before the passive baseline can pass.
 | Surface | Automated acceptance |
 | ------- | -------------------- |
 | CLI | Device/firmware/config/status readback; each configured return/reflectance/time/rate/ROI setting; calibration downloads |
-| ROS | Shipped launch file and direct executable; all three cloud topics; layout/finite coordinates/frame/timestamp; packets; diagnostic counters; rate/gap/RSS budgets |
+| ROS | Shipped launch file and direct executable; all three cloud topics; layout/finite coordinates/frame/timestamp; packets; diagnostic counters; receive-endpoint reporting; rate/gap/sequence-gap/RSS budgets |
+| Reception | Unicast baseline plus declared multicast group and sensor UDP source-port filtering; sensor-time stamping against live hardware, not only replay |
 | Offline Python | Real recorded packets; objects and CDR; partition invariance; reset; unsupported input rejection; native output contracts |
 | ROS/Python parity | Identical captured stream into topic-replay ROS and Python; ordered metadata/field-data hashes, excluding padding only |
-| Recovery | Repeated driver restarts, late cloud subscription, link interruption, power cycle, passive operation without the control plane |
+| Recovery | Repeated driver restarts, late cloud subscription, control-plane stream stop/start, sensor reboot, link interruption, power cycle, passive operation without the control plane |
 | PTP | Config/readback and observable packet lock loss/reacquisition using a lab grandmaster hook |
 | Stress | Configurable soak, all outputs subscribed, packet recording, memory/rate/gap ceilings, repeated restart cycles, opt-in Cartesian configuration matrix |
 
@@ -52,11 +53,26 @@ the framework source path automatically. The installed Nebula CLI also needs its
 own dependencies (including Rich); a successful import of this framework is not
 proof of a complete ROS installation.
 
+Set `enable_agnocast` to match the build you sourced. The zero-copy and standard
+builds are separate runtime contracts; one run accepts one of them, and `report.json`
+records which. Accept both by running the campaign twice against both installations.
+
 Copy the matching `profiles/<Model>.example.yaml` to `profiles/local-<device>.yaml`.
 Set the physical addresses, UDP ports, exact serial, calibration file, dedicated
 ROS domain, and acceptance budgets. Templates intentionally use non-routable
-documentation addresses. Review **every matrix value** against device firmware;
-example values are driver-supported candidates, not measured capabilities.
+documentation addresses.
+
+Each template's matrix is pre-approved against that model's **published** Seyond
+documentation, not against your unit: Falcon Kinetic, Hummingbird D1 and Robin E1X
+Plus are documented at 10 FPS, Robin-W at 10-20 FPS, and only Falcon Kinetic lists
+NTP. Review **every matrix value** against your firmware and confirm it by readback.
+Any supported value you leave out is reported as a blocked case, never omitted, so
+narrowing coverage stays visible in the report instead of disappearing from it.
+
+Declare alternative receive paths under `receive:` only when the sensor is already
+configured to use them. Multicast requires the LiDAR's own `PCS_ENV` `UDP_IP` to
+point at the group, which this framework deliberately cannot change; an undeclared
+path is reported as blocked.
 
 The baseline parameters must match the already configured sensor. Passive mode
 does not start a stopped device or download calibration. Compact packets require
@@ -85,7 +101,7 @@ a physical run.
 python3 -m nebula_hil run --profile profiles/local-robinw.yaml --execute \
   --select cli.readback --select ros.passive --select ros.launch \
   --select python.offline --select ros.replay --select 'ros.clock.*' --select ros.late_subscriber \
-  --select cli.download --require-all
+  --select ros.multicast --select ros.udp_source_port --select cli.download --require-all
 ```
 
 This issues read-only CLI/control requests, opens/closes passive receivers, and
@@ -101,8 +117,18 @@ the exact sensor serial; destructive hooks have an additional independent opt-in
 ```bash
 python3 -m nebula_hil run --profile profiles/local-robinw.yaml --execute \
   --allow-control --allow-disruption --confirm-serial YOUR_ACTUAL_SERIAL \
-  --select ros.passive --select 'config.*' --select ros.active --select ros.restart
+  --select ros.passive --select 'config.*' --select ros.active --select ros.restart \
+  --select 'recovery.*'
 ```
+
+`recovery.stream_restart` and `recovery.reboot` drive the sensor's own control plane
+with the real CLI, so they need no managed switch, PDU or grandmaster: an ordinary
+bench still gets fault coverage. Both snapshot the measurement configuration first
+and fail if a reboot or a stop/start silently loses it. `--reboot` reports its own
+failures without exiting nonzero, so the oracle is observed packet silence followed
+by observed recovery within `reboot_s`, never the CLI's exit status. A sensor that
+does not resume streaming by itself after a reboot is a reported failure, not a
+framework error.
 
 Before each configuration mutation, the runner rechecks serial and snapshots the
 affected settings. Missing readback prevents mutation. ROI restores both axes.
@@ -133,8 +159,9 @@ python3 -m nebula_hil run --profile profiles/local-robinw.yaml --execute \
   --stress --select ros.passive --select ros.soak --max-run-s 7200
 ```
 
-Adjust `soak_s`, `restart_cycles`, rate/gap/RSS budgets, and command/recovery
-deadlines in the lab profile. To add the Cartesian product of the declared settings,
+Adjust `soak_s`, `restart_cycles`, rate/gap/sequence-gap/RSS budgets, and
+command/recovery deadlines in the lab profile. `max_sequence_gaps` defaults to zero:
+raise it only with a measured network justification recorded in profile notes. To add the Cartesian product of the declared settings,
 use `--combinations --stress` with control/disruption/serial permissions. Products
 larger than 256 cases are refused; split profiles rather than accidentally running
 an unbounded campaign. A long configured soak still respects `--max-run-s`.
