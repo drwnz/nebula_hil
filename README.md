@@ -14,6 +14,7 @@ calibrated, and streaming to the test host before the passive baseline can pass.
 | Surface | Automated acceptance |
 | ------- | -------------------- |
 | CLI | Device/firmware/config/status readback; each configured return/reflectance/time/rate/ROI setting; calibration downloads |
+| Settings | Every setting is checked twice: the sensor accepted it, and the stream then matches it - return types against the mode, cloud rate against the frame rate, intensity variation, point density against the ROI, sensor stamps against the host clock |
 | ROS | Shipped launch file and direct executable; all three cloud topics; layout/finite coordinates/frame/timestamp; packets; diagnostic counters; receive-endpoint reporting; rate/gap/sequence-gap/RSS budgets |
 | Reception | Unicast baseline plus declared multicast group and sensor UDP source-port filtering; sensor-time stamping against live hardware, not only replay |
 | Offline Python | Real recorded packets; objects and CDR; partition invariance; reset; unsupported input rejection; native output contracts |
@@ -68,6 +69,38 @@ Plus are documented at 10 FPS, Robin-W at 10-20 FPS, and only Falcon Kinetic lis
 NTP. Review **every matrix value** against your firmware and confirm it by readback.
 Any supported value you leave out is reported as a blocked case, never omitted, so
 narrowing coverage stays visible in the report instead of disappearing from it.
+
+### Proving a Setting, Not Only Its Readback
+
+A readback says the sensor agreed to a request; it does not say the sensor obeyed.
+Every live case therefore also measures the published cloud and compares it with
+the settings in force. The return types are checked against what the decoder can
+emit in the accepted mode, the cloud rate against the requested frame rate, the
+intensity field against the reflectance mode, the point density against the ROI,
+and - with `use_sensor_time` - the cloud stamps against this host's clock. A
+sensor that accepts `Single` and streams second returns fails; so does one that
+accepts 20 FPS and sends 10.
+
+Some of those comparisons need a scene that can show the difference. Declare what
+your bench can demonstrate under `bench:`:
+
+| Flag | Enables |
+| ---- | ------- |
+| `multi_return` | `Dual` and `StrongestFurthest` must produce their own return type, not just first returns |
+| `varied_reflectance` | A constant intensity under `Intensity` or `Reflectivity` becomes a failure |
+| `roi_steering` | The point-density centre must track the configured ROI |
+| `host_traceable_clock` | Sensor-stamped clouds must stay within `max_clock_skew_s` of this host |
+
+Every flag defaults to false, which records the measurement as **unproven** with
+the reason, rather than asserting it. `report.json` carries a `functional_coverage`
+rollup of what the run proved and what it only saw accepted, so a green report
+never implies a scene demonstrated something it could not. The `None` reflectance
+mode has no documented observable signature, so its intensity range is always
+recorded and never asserted; compare it against the other two modes by hand.
+
+`time_sync` cases run with `use_sensor_time` switched on, because host-stamped
+clouds would make every sync mode look identical. `PTP` additionally requires an
+observed `ptp_locked` diagnostic that holds for the whole observation window.
 
 Declare alternative receive paths under `receive:` only when the sensor is already
 configured to use them. Multicast requires the LiDAR's own `PCS_ENV` `UDP_IP` to

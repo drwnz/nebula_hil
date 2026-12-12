@@ -12,6 +12,15 @@
   model's published datasheet and are not proof of your unit's firmware support.
   Read the blocked cases in `plan`: every supported value you did not select appears
   there, and a narrowed matrix must be a decision, not an oversight.
+- Answer the `bench:` questions honestly. Each flag says the scene can show a
+  setting's effect, and turns that measurement from recorded evidence into an
+  assertion: `multi_return` for a target that returns a second echo,
+  `varied_reflectance` for surfaces of differing reflectivity, `roi_steering` for a
+  scene uniform enough that moving the ROI moves the point density, and
+  `host_traceable_clock` for a sensor time source this host shares. Leaving one
+  false is not a failure; claiming one the bench does not have is.
+- Review `frame_rate_tolerance`, `roi_tolerance_deg` and `max_clock_skew_s` against
+  the bench. They decide when an accepted setting counts as actually applied.
 - Decide whether the zero-copy build is in scope. `enable_agnocast` accepts one build
   per run; accepting both means running the campaign against both installations.
 - Declare `receive.multicast_ip` or `receive.udp_source_port` only after configuring
@@ -38,7 +47,10 @@
    configuration survived each. These need no switch, PDU or grandmaster.
 6. Approved link/control-plane/PTP/power faults with independent recovery available.
 7. Long soak and, where justified, the declared Cartesian configuration matrix.
-8. Review all JSON/JUnit/logs, blocked coverage, and restoration evidence, then
+8. Read `functional_coverage` in `report.json`: every setting listed under
+   `unproven` was accepted by the sensor but not demonstrated by this bench.
+   Decide for each whether the scene should be improved or the gap accepted.
+9. Review all JSON/JUnit/logs, blocked coverage, and restoration evidence, then
    independently verify the device's final configuration and streaming state.
 
 ## Additional Physical Oracles
@@ -48,8 +60,14 @@ These checks are not automatically certified by the generic runner:
 - Surveyed targets for absolute range, axis orientation, vertical envelope, ring
   mapping, calibration accuracy and FoV/ROI boundaries.
 - A controlled multi-target/partially transmissive scene for strongest/furthest
-  echo selection and individual return labels, not merely config readback.
+  echo selection. With `bench.multi_return` declared, the runner asserts that each
+  multi-return mode produces its own return label, which is an interface oracle on
+  the decoder's classification, not a physical measurement of the echoes.
 - Known-intensity/reflectivity targets for reflectance response and saturation.
+  `bench.varied_reflectance` only asserts that the intensity field varies; the
+  absolute response curve and the difference between `Intensity` and
+  `Reflectivity` still need calibrated targets and a side-by-side comparison of
+  the per-mode intensity ranges recorded in `functional_coverage`.
 - External timing instrumentation for absolute PTP offset, grandmaster/profile
   correctness, leap/clock-step handling and inter-sensor timing.
 - A controlled network for MTU effects, packet loss, duplication, reordering,

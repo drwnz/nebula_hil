@@ -5,7 +5,7 @@ These are framework and synthetic-interface results, not physical sensor results
 
 ## Results
 
-- 145 hardware-free unit tests pass.
+- 200 hardware-free unit tests pass.
 - Ruff lint/format, local pre-commit hooks, and staged whitespace checks pass.
 - `doctor` passes using `/usr/bin/python3`, the real Seyond configuration CLI's
   help/import path, and installed `nebula_py` bindings, without contacting hardware
@@ -24,8 +24,16 @@ These are framework and synthetic-interface results, not physical sensor results
   False with the documented passive control-plane message, and a zero
   `sequence_gap_estimate`. These are the values the new receive-path and sequence-gap
   oracles assert, confirmed against the real driver rather than a mock.
+- The functional oracles were exercised against the real driver, not only mocks.
+  In the measured smoke run `assert_effects` proved `return_mode` from the
+  published cloud ("Every point is a single strongest return", read from the
+  `return_type` field of the driver's own output) and correctly recorded
+  `reflectance_mode`, `frame_rate`, both ROI axes and `time_sync` as unproven,
+  each with the reason and the measured value. The synthetic fixture carries a
+  constant zero intensity, and the default `bench:` block records that rather than
+  failing it, which is the gating behaviour working as designed.
 - The combined executed-line union of unit tests and explicit ROS smoke covers
-  895/1051 framework statements (85%) at this snapshot. This is Python framework
+  1070/1223 framework statements (87%) at this snapshot. This is Python framework
   line coverage, not native C++ coverage or exhaustive physical-feature coverage.
 
 The ROS environment emitted rcutils error-state/type-support/parser warnings during
@@ -64,7 +72,12 @@ No physical sensor readback, settings mutation, actual calibration download,
 stream stop/start, sensor reboot, grandmaster interruption, switch/PDU action,
 live reconnect campaign, or long hardware soak was run. Multicast and UDP
 source-port reception are unexercised here because loopback smoke cannot make a
-sensor stream to a group; both are reported as blocked until a bench declares them. Supply an operator-reviewed local device profile and paired
+sensor stream to a group; both are reported as blocked until a bench declares them.
+No `bench:` capability was declared for this run, so no functional check ran in its
+asserting form: multi-return labelling, intensity variation, ROI steering and
+sensor-clock skew were recorded as unproven rather than demonstrated. A physical
+bench that declares them is what turns those recordings into acceptance.
+Supply an operator-reviewed local device profile and paired
 lab recovery hooks before arming these tests. Mocked failure-path tests demonstrate
 framework control flow, not that a real device will recover from a given fault.
 

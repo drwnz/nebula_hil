@@ -90,7 +90,13 @@ def main():
                         sender.sendto(payload, ("127.0.0.1", port))
                         probe.spin(0.2)
             probe.assert_stream()
-            print(json.dumps({"launch_udp": "passed", "metrics": probe.metrics()}), flush=True)
+            effects = probe.assert_effects()
+            print(
+                json.dumps(
+                    {"launch_udp": "passed", "metrics": probe.metrics(), "effects": effects}
+                ),
+                flush=True,
+            )
 
 
 if __name__ == "__main__":
