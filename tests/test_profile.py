@@ -63,6 +63,10 @@ def test_templates_are_not_one_file_copied(make_profile):
         ("receive", {"udp_source_port": 0}),
         ("receive", {"udp_source_port": True}),
         ("enable_agnocast", "true"),
+        ("bench", []),
+        ("bench", {"unknown": True}),
+        ("bench", {"multi_return": "yes"}),
+        ("bench", {"host_traceable_clock": 1}),
     ],
 )
 def test_invalid_top_level(make_profile, profile_data, key, value):
@@ -151,3 +155,37 @@ def test_parameter_copy(make_profile):
     original = deepcopy(profile.parameters)
     profile.parameters["setup_sensor"] = True
     assert profile.parameters == original
+
+
+def test_bench_capabilities_default_to_proving_nothing(make_profile, profile_data):
+    """A profile that says nothing about its scene must not assert functional claims."""
+    profile = make_profile(profile_data)
+    assert profile.bench == {
+        "multi_return": False,
+        "varied_reflectance": False,
+        "roi_steering": False,
+        "host_traceable_clock": False,
+    }
+
+
+def test_declared_bench_capabilities_survive_loading(make_profile, profile_data):
+    profile = make_profile(profile_data | {"bench": {"multi_return": True}})
+    assert profile.bench["multi_return"] is True
+    assert profile.bench["roi_steering"] is False
+
+
+def test_functional_budgets_have_defaults_and_stay_positive(make_profile, profile_data):
+    profile = make_profile(profile_data)
+    assert profile.limits["frame_rate_tolerance"] == 0.2
+    assert profile.limits["roi_tolerance_deg"] == 5.0
+    assert profile.limits["max_clock_skew_s"] == 1.0
+    with pytest.raises(ValueError):
+        make_profile(profile_data | {"limits": {"frame_rate_tolerance": 0}})
+
+
+def test_every_template_declares_its_bench_capabilities():
+    """Operators must answer the scene questions explicitly, not inherit a guess."""
+    for path in sorted(Path("profiles").glob("*.example.yaml")):
+        text = path.read_text()
+        for name in ("multi_return", "varied_reflectance", "roi_steering", "host_traceable_clock"):
+            assert f"  {name}: " in text, f"{path} does not mention bench.{name}"

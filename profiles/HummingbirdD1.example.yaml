@@ -33,6 +33,22 @@ parameters:
 receive: {}
 #   multicast_ip: 239.192.0.10
 #   udp_source_port: 8010
+# What this bench can physically demonstrate. Every setting is always checked for
+# acceptance; these say which functional checks the scene can also prove. Leave a
+# flag false and the measurement is recorded as unproven instead of asserted, so a
+# pass never claims the bench showed something it could not.
+bench:
+  # A target that reliably returns a second echo, so Dual and StrongestFurthest
+  # can be told apart from Single by the return types in the cloud.
+  multi_return: false
+  # Surfaces of visibly different reflectivity, so a constant intensity is a fault.
+  varied_reflectance: false
+  # A scene uniform enough that moving the ROI moves the point density with it.
+  roi_steering: false
+  # The sensor's time source is traceable to this host, so sensor-stamped clouds
+  # can be compared against the host clock. Leave false for a free-running
+  # grandmaster or a GPS source this host does not share.
+  host_traceable_clock: false
 limits:
   observe_s: 10
   discovery_s: 20
@@ -46,6 +62,10 @@ limits:
   max_rss_mb: 1024
   max_rss_growth_mb: 128
   max_sequence_gaps: 0
+  # Functional budgets. frame_rate_tolerance is a fraction of the requested rate.
+  frame_rate_tolerance: 0.2
+  roi_tolerance_deg: 5.0
+  max_clock_skew_s: 1.0
   capture_mb: 64
   command_s: 120
   restart_cycles: 5

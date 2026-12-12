@@ -18,6 +18,9 @@ SETTINGS = {
 }
 FAULTS = {"link", "power", "ptp", "control_plane"}
 RECEIVE = {"multicast_ip", "udp_source_port"}
+#: What the physical bench can demonstrate. Each false turns the matching
+#: functional check into recorded evidence instead of an assertion.
+BENCH = {"multi_return", "varied_reflectance", "roi_steering", "host_traceable_clock"}
 
 
 def validate_setting(name, value):
@@ -61,6 +64,7 @@ class Profile:
             "matrix",
             "faults",
             "receive",
+            "bench",
             "ros_domain_id",
             "enable_agnocast",
             "notes",
@@ -112,6 +116,14 @@ class Profile:
             if type(port) is not int or not 1 <= port <= 65535:
                 raise ValueError("receive.udp_source_port must be in 1..65535")
         data["receive"] = receive
+        bench = data.get("bench")
+        bench = {} if bench is None else bench
+        if not isinstance(bench, dict) or set(bench) - BENCH:
+            raise ValueError(f"bench accepts only {sorted(BENCH)}")
+        for name in sorted(BENCH):
+            if type(bench.setdefault(name, False)) is not bool:
+                raise ValueError(f"bench.{name} must be an explicit boolean")
+        data["bench"] = bench
         domain = data.get("ros_domain_id")
         if type(domain) is not int or not 0 <= domain <= 101:
             raise ValueError("Use a dedicated ros_domain_id in 0..101")
@@ -129,6 +141,9 @@ class Profile:
             max_rss_mb=1024,
             max_rss_growth_mb=128,
             max_sequence_gaps=0,
+            frame_rate_tolerance=0.2,
+            roi_tolerance_deg=5.0,
+            max_clock_skew_s=1.0,
             capture_mb=64,
             command_s=120,
             restart_cycles=3,
@@ -177,6 +192,10 @@ class Profile:
     @property
     def limits(self):
         return self.data["limits"]
+
+    @property
+    def bench(self):
+        return self.data["bench"]
 
     @property
     def parameters(self):
