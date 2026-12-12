@@ -160,6 +160,9 @@ def cases(profile, combinations=False):
                     "configure",
                     key,
                     {key: value},
+                    # Host-stamped clouds would hide the sync mode entirely: the
+                    # sensor's own clock is the only place time_sync is visible.
+                    overrides={"use_sensor_time": True} if key == "time_sync" else None,
                     control=True,
                     disruptive=True,
                 )

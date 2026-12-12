@@ -106,3 +106,21 @@ def test_receive_paths_need_declared_sensor_configuration(make_profile, profile_
     assert not plan["ros.multicast"].blocked and not plan["ros.udp_source_port"].blocked
     # Receive variants are passive: they must never demand mutation permissions.
     assert not any(plan[name].control for name in ("ros.multicast", "ros.udp_source_port"))
+
+
+def test_time_sync_cases_observe_the_sensor_clock(make_profile):
+    """Host-stamped clouds would make every sync mode look identical."""
+    profile = make_profile()
+    sync = [case for case in cases(profile) if case.name.startswith("config.time_sync.")]
+    assert sync, "The template must plan time_sync cases"
+    for case in sync:
+        if case.blocked:
+            continue
+        assert case.overrides == {"use_sensor_time": True}
+
+
+def test_other_setting_cases_do_not_change_the_clock_source(make_profile):
+    profile = make_profile()
+    for case in cases(profile):
+        if case.operation == "configure" and not case.name.startswith("config.time_sync."):
+            assert case.overrides is None

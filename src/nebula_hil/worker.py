@@ -300,7 +300,10 @@ def execute(profile, directory, request):
         cli(profile, directory, setting_args(settings))
         readback = snapshot(profile)
         assert_settings(readback["config"], settings)
-        return observe(profile, directory, settings) | {"readback": readback}
+        # Overrides carry what the driver needs to make the setting observable,
+        # such as sensor-time stamping for a time_sync case. They are not settings.
+        overrides = settings | (request.get("overrides") or {})
+        return observe(profile, directory, overrides) | {"readback": readback}
     if operation == "live":
         return observe(profile, directory, capture=True)
     if operation == "receive":

@@ -237,3 +237,36 @@ def test_control_plane_recovery_restarts_streaming_even_when_stop_fails(
     with pytest.raises(RuntimeError, match="Injected"):
         worker.execute(make_profile(), tmp_path, {"operation": "stream_control"})
     assert calls == [["--stop"], ["--start"]]
+
+
+def test_configuration_case_observes_with_the_setting_and_its_override(
+    make_profile, tmp_path, monkeypatch
+):
+    """A time_sync case must reach the stream with sensor stamping switched on."""
+    seen = []
+    monkeypatch.setattr(worker, "cli", lambda *args: None)
+    monkeypatch.setattr(worker, "snapshot", lambda profile: {"config": {"time_sync": "PTP"}})
+    monkeypatch.setattr(worker, "observe", lambda p, d, params: seen.append(params) or {})
+    worker.execute(
+        make_profile(),
+        tmp_path,
+        {
+            "operation": "configure",
+            "settings": {"time_sync": "PTP"},
+            "overrides": {"use_sensor_time": True},
+        },
+    )
+    assert seen == [{"time_sync": "PTP", "use_sensor_time": True}]
+
+
+def test_configuration_case_without_an_override_observes_the_setting_alone(
+    make_profile, tmp_path, monkeypatch
+):
+    seen = []
+    monkeypatch.setattr(worker, "cli", lambda *args: None)
+    monkeypatch.setattr(worker, "snapshot", lambda profile: {"config": {"return_mode": "Dual"}})
+    monkeypatch.setattr(worker, "observe", lambda p, d, params: seen.append(params) or {})
+    worker.execute(
+        make_profile(), tmp_path, {"operation": "configure", "settings": {"return_mode": "Dual"}}
+    )
+    assert seen == [{"return_mode": "Dual"}]
