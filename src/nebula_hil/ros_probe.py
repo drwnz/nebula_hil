@@ -12,7 +12,7 @@ from pathlib import Path
 import yaml
 
 from .capture import Capture
-from .clouds import digest, validate
+from .clouds import combine, digest, measure, validate
 
 
 def flag(diagnostics, key):
@@ -65,6 +65,8 @@ class RosProbe:
         self.expected_hashes = None
         self.diag = {}
         self.diag_seen = set()
+        self.effect = {}
+        self.max_skew_s = 0.0
         self.packet_count = 0
         self.packet_records = 0
         self.errors = []
@@ -129,6 +131,9 @@ class RosProbe:
             self.last_stamp[topic] = stamp
             self.counts[topic] = self.counts.get(topic, 0) + 1
             if topic == "seyond_points":
+                combine(self.effect, measure(message))
+                # Stamps are epoch nanoseconds, so wall time is the only comparison.
+                self.max_skew_s = max(self.max_skew_s, abs(time.time() - stamp / 1e9))
                 if self.expected_hashes is not None:
                     index = self.counts[topic] - 1
                     if (
@@ -353,12 +358,32 @@ class RosProbe:
                 f"{self.diag['control_plane']!r}"
             )
 
+    def rate(self, topic):
+        count = self.counts.get(topic, 0)
+        interval = self.last[topic] - self.first[topic] if count > 1 else 0
+        return (count - 1) / interval if interval > 0 else 0.0
+
+    def assert_effects(self):
+        """A readback only proves the sensor agreed; the stream proves it obeyed."""
+        from .effects import check
+
+        return check(
+            self.params,
+            self.profile.limits,
+            self.profile.bench,
+            self.effect,
+            self.rate("seyond_points"),
+            self.max_skew_s,
+        )
+
     def reset_measurement(self):
         self.counts.clear()
         self.first.clear()
         self.last.clear()
         self.max_gap.clear()
         self.last_stamp.clear()
+        self.effect.clear()
+        self.max_skew_s = 0.0
 
     def metrics(self):
         return dict(

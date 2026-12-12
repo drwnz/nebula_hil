@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from nebula_hil.clouds import digest, validate
+from nebula_hil.clouds import combine, digest, measure, validate
 from nebula_hil.ros_probe import RosProbe
 
 
@@ -104,8 +104,12 @@ def test_probe_callback_counts_and_hash_rejection():
     probe.params = {"frame_id": "lidar"}
     probe.counts, probe.first, probe.last, probe.max_gap, probe.last_stamp = {}, {}, {}, {}, {}
     probe.hashes, probe.errors, probe.expected_hashes = [], [], None
+    probe.effect, probe.max_skew_s = {}, 0.0
     probe._cloud("seyond_points", cloud())
+    assert probe.errors == []
     assert probe.counts["seyond_points"] == 1 and len(probe.hashes) == 1
+    # Each accepted cloud also feeds the functional evidence, not only the hash.
+    assert probe.effect["clouds"] == 1 and probe.effect["points"] > 0
     probe.expected_hashes = ["incorrect", "incorrect"]
     probe._cloud("seyond_points", cloud())
     assert "differs" in probe.errors[0]
@@ -213,3 +217,84 @@ def test_replay_has_no_receive_path_to_check():
     ):
         del probe.diag[key]
     probe.assert_stream()
+
+
+def measured_cloud(points):
+    """A native-layout cloud carrying the fields the functional oracles read."""
+    data = bytearray()
+    for intensity, return_type, azimuth, elevation in points:
+        data += struct.pack("<fffBB2xff", 1.0, 2.0, 3.0, intensity, return_type, azimuth, elevation)
+    names = (("x", 0, 7), ("y", 4, 7), ("z", 8, 7), ("intensity", 12, 2))
+    names += (("return_type", 13, 2), ("azimuth", 16, 7), ("elevation", 20, 7))
+    return NS(
+        header=NS(frame_id="lidar", stamp=NS(sec=1, nanosec=2)),
+        height=1,
+        width=len(points),
+        point_step=24,
+        row_step=24 * len(points),
+        fields=[
+            NS(name=name, offset=offset, datatype=kind, count=1) for name, offset, kind in names
+        ],
+        is_bigendian=False,
+        is_dense=True,
+        data=data,
+    )
+
+
+def test_measure_reports_the_fields_the_settings_change():
+    stats = measure(measured_cloud([(10, 3, 0.1, 0.0), (200, 8, 0.3, 0.2)]))
+    assert stats["points"] == 2
+    assert stats["return_types"] == {3, 8}
+    assert stats["intensity"] == (10.0, 200.0, 105.0, 2)
+    assert stats["azimuth"][0] == pytest.approx(0.1) and stats["azimuth"][1] == pytest.approx(0.3)
+
+
+def test_measure_tolerates_a_cloud_without_those_fields():
+    stats = measure(cloud())
+    assert stats == {"points": 2, "return_types": set()}
+
+
+def test_combine_accumulates_without_keeping_every_cloud():
+    effect = {}
+    combine(effect, measure(measured_cloud([(10, 3, 0.0, 0.0)])))
+    combine(effect, measure(measured_cloud([(200, 1, 1.0, 0.5), (100, 3, 1.0, 0.5)])))
+    assert effect["clouds"] == 2 and effect["points"] == 3
+    assert effect["return_types"] == {1, 3}
+    # Weighted by points, so a large cloud is not outvoted by a small one.
+    assert effect["intensity"][:3] == pytest.approx((10.0, 200.0, (10 + 150 * 2) / 3))
+    assert effect["azimuth"][2] == pytest.approx(2 / 3)
+
+
+def test_observed_rate_is_measured_over_the_window():
+    probe = streaming_probe()
+    # Three clouds one second apart on either side: two intervals, so 2 Hz.
+    assert probe.rate("seyond_points") == pytest.approx(2.0)
+    assert probe.rate("absent") == 0.0
+
+
+def test_effects_are_checked_against_the_profile_and_the_measured_stream():
+    probe = streaming_probe(
+        limits={"frame_rate_tolerance": 0.2, "roi_tolerance_deg": 5.0, "max_clock_skew_s": 1.0},
+        params={"return_mode": "Single", "frame_rate": 2.0, "use_sensor_time": False},
+    )
+    probe.profile.bench = dict.fromkeys(
+        ("multi_return", "varied_reflectance", "roi_steering", "host_traceable_clock"), False
+    )
+    probe.max_skew_s = 0.0
+    probe.effect = {}
+    combine(probe.effect, measure(measured_cloud([(10, 3, 0.0, 0.0), (90, 3, 0.1, 0.0)])))
+    evidence = probe.assert_effects()
+    assert "frame_rate" in evidence["proven"] and "return_mode" in evidence["proven"]
+    # The same stream under a mode it contradicts must fail, not merely be noted.
+    probe.params["return_mode"] = "Single"
+    probe.effect = {}
+    combine(probe.effect, measure(measured_cloud([(10, 8, 0.0, 0.0)])))
+    with pytest.raises(AssertionError, match="only another return mode"):
+        probe.assert_effects()
+
+
+def test_resetting_measurement_drops_the_previous_window_evidence():
+    probe = streaming_probe()
+    probe.effect, probe.max_skew_s, probe.last_stamp = {"clouds": 5}, 9.0, {}
+    probe.reset_measurement()
+    assert probe.effect == {} and probe.max_skew_s == 0.0

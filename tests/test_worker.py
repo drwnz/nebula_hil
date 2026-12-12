@@ -179,6 +179,9 @@ def fake_probe(monkeypatch, **state):
         def assert_stream(self):
             pass
 
+        def assert_effects(self):
+            return {"proven": {}, "unproven": {}}
+
         def metrics(self):
             return {"counts": self.counts}
 

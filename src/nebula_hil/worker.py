@@ -155,7 +155,7 @@ def observe(
         probe.assert_stream()
         if probe.params.get("time_sync") == "PTP" and flag(probe.diag, "ptp_locked") is not True:
             raise AssertionError("PTP lock was lost during normal observation")
-        result = probe.metrics()
+        result = probe.metrics() | {"effects": probe.assert_effects()}
         if result["rss_growth_mb"] > profile.limits["max_rss_growth_mb"]:
             raise AssertionError(f"ROS RSS growth budget exceeded: {result}")
         return result
@@ -233,7 +233,7 @@ def disruption(profile, directory, *, down, up, expect, recovery=None, verify_co
         probe.reset_measurement()
         probe.spin(profile.limits["observe_s"])
         probe.assert_stream()
-        result = probe.metrics()
+        result = probe.metrics() | {"effects": probe.assert_effects()}
         if before is not None:
             # A disruption that silently discards measurement settings is a failure,
             # even when the stream itself comes back.

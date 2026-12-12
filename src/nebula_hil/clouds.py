@@ -5,6 +5,20 @@ import json
 import math
 
 SIZES = {1: 1, 2: 1, 3: 2, 4: 2, 5: 4, 6: 4, 7: 4, 8: 8}
+DTYPES = {1: "i1", 2: "u1", 3: "i2", 4: "u2", 5: "i4", 6: "u4", 7: "f4", 8: "f8"}
+
+
+def column(cloud, field, data, endian):
+    """One scalar field as a strided view; no per-point Python during a soak."""
+    import numpy as np
+
+    return np.ndarray(
+        (cloud.height, cloud.width),
+        dtype=endian + DTYPES[field.datatype],
+        buffer=data,
+        offset=field.offset,
+        strides=(cloud.row_step, cloud.point_step),
+    )
 
 
 def validate(cloud, frame_id):
@@ -38,13 +52,7 @@ def validate(cloud, frame_id):
         field = fields[name]
         if field.datatype not in (7, 8) or field.count != 1:
             raise AssertionError(f"{name} is not a floating-point scalar")
-        values = np.ndarray(
-            (cloud.height, cloud.width),
-            dtype=endian + ("f4" if field.datatype == 7 else "f8"),
-            buffer=data,
-            offset=field.offset,
-            strides=(cloud.row_step, cloud.point_step),
-        )
+        values = column(cloud, field, data, endian)
         if not np.isfinite(values).all():
             raise AssertionError(f"Nonfinite {name}")
         # Only native Seyond fields are angularly constrained by the caller.
@@ -80,3 +88,60 @@ def digest(cloud):
         )
         result.update(values.tobytes())
     return result.hexdigest()
+
+
+def measure(cloud):
+    """Evidence that an accepted setting changed what the sensor actually sends.
+
+    Settings are proved from the published cloud, not from the readback that
+    already agreed with the request, so a sensor that accepts a mode and ignores
+    it is visible. Summaries are per cloud; combine() folds them over a run.
+    """
+    import numpy as np
+
+    data = memoryview(cloud.data)
+    endian = ">" if cloud.is_bigendian else "<"
+    result = {"points": cloud.width * cloud.height, "return_types": set()}
+    for field in cloud.fields:
+        if field.count != 1 or field.name not in (
+            "return_type",
+            "intensity",
+            "azimuth",
+            "elevation",
+        ):
+            continue
+        values = column(cloud, field, data, endian)
+        if field.name == "return_type":
+            result["return_types"] = {int(value) for value in np.unique(values)}
+            continue
+        result[field.name] = (
+            float(values.min()),
+            float(values.max()),
+            float(values.mean()),
+            int(np.unique(values).size),
+        )
+    return result
+
+
+def combine(effect, stats):
+    """Fold one cloud's measurements into the run summary, weighted by points."""
+    effect["clouds"] = effect.get("clouds", 0) + 1
+    effect["return_types"] = effect.get("return_types", set()) | stats["return_types"]
+    weight = stats["points"]
+    total = effect.get("points", 0) + weight
+    for name, values in stats.items():
+        if not isinstance(values, tuple):
+            continue
+        before = effect.get(name)
+        if before is None or total == 0:
+            effect[name] = values
+            continue
+        effect[name] = (
+            min(before[0], values[0]),
+            max(before[1], values[1]),
+            (before[2] * effect["points"] + values[2] * weight) / total,
+            # A lower bound: distinct values seen in one cloud, never summed.
+            max(before[3], values[3]),
+        )
+    effect["points"] = total
+    return effect
