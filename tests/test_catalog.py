@@ -52,3 +52,24 @@ def test_missing_matrix_visible(make_profile, profile_data):
 def test_empty_selection(make_profile):
     with pytest.raises(ValueError):
         selected_cases(make_profile(), ["typo.*"])
+
+
+def test_omitted_enum_values_are_blocked_not_absent(make_profile, profile_data):
+    profile_data["matrix"]["time_sync"] = ["Host"]
+    profile_data["matrix"]["reflectance_mode"] = ["Reflectivity"]
+    plan = {case.name: case for case in cases(make_profile(profile_data))}
+    for name in ("config.time_sync.PTP", "config.time_sync.GPS", "config.time_sync.File"):
+        assert "absent from the profile matrix" in plan[name].blocked
+    assert plan["config.reflectance_mode.None"].blocked
+    assert not plan["config.reflectance_mode.Reflectivity"].blocked
+    # A blocked value must never be admitted as a mutation.
+    assert not plan["config.time_sync.GPS"].control
+
+
+def test_every_supported_value_is_planned(make_profile):
+    from nebula_hil.catalog import ENUMERATED
+
+    plan = {case.name for case in cases(make_profile())}
+    for key, values in ENUMERATED.items():
+        for value in values:
+            assert f"config.{key}.{value}" in plan, f"{key}={value} has no visible coverage"

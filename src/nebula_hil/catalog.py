@@ -4,6 +4,11 @@ import math
 from dataclasses import asdict, dataclass
 from itertools import product
 
+from .profile import SETTINGS
+
+#: Settings whose supported values are a closed set, so omissions are reportable.
+ENUMERATED = {name: values for name, values in SETTINGS.items() if values}
+
 
 @dataclass(frozen=True)
 class Case:
@@ -96,18 +101,30 @@ def cases(profile, combinations=False):
                     blocked="No firmware-verified matrix values in profile",
                 )
             )
-        else:
-            for value in values:
-                result.append(
-                    Case(
-                        f"config.{key}.{value}",
-                        "configure",
-                        key,
-                        {key: value},
-                        control=True,
-                        disruptive=True,
-                    )
+            continue
+        for value in values:
+            result.append(
+                Case(
+                    f"config.{key}.{value}",
+                    "configure",
+                    key,
+                    {key: value},
+                    control=True,
+                    disruptive=True,
                 )
+            )
+        # A value the driver accepts but the profile omits is untested coverage,
+        # not absent coverage. Report it so no campaign silently narrows itself.
+        omitted = ENUMERATED.get(key, set()) - {str(value) for value in values}
+        for value in sorted(omitted):
+            result.append(
+                Case(
+                    f"config.{key}.{value}",
+                    "configure",
+                    key,
+                    blocked="Supported by the driver but absent from the profile matrix",
+                )
+            )
     for fault, feature in (
         ("link", "Packet silence, stale diagnostics and link recovery"),
         ("power", "Device power-cycle and stream recovery"),
