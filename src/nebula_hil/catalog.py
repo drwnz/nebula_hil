@@ -16,6 +16,7 @@ class Case:
     operation: str
     feature: str
     settings: dict | None = None
+    overrides: dict | None = None
     control: bool = False
     disruptive: bool = False
     stress: bool = False
@@ -40,11 +41,45 @@ class Case:
         return asdict(self)
 
 
+def receive_cases(profile):
+    """Alternative receive paths the sensor must already be configured to use."""
+    receive = profile.data.get("receive", {})
+    group = receive.get("multicast_ip")
+    port = receive.get("udp_source_port")
+    return [
+        Case(
+            "ros.multicast",
+            "receive",
+            "Multicast group reception and receive-endpoint diagnostics",
+            overrides={"multicast_ip": group} if group else None,
+            blocked=""
+            if group
+            else "No receive.multicast_ip; the sensor must already stream to a group",
+        ),
+        Case(
+            "ros.udp_source_port",
+            "receive",
+            "Reception filtered to the sensor's UDP source port",
+            overrides={"udp_source_port": port} if port else None,
+            blocked=""
+            if port
+            else "No receive.udp_source_port; declare the sensor's UDP source port",
+        ),
+        Case(
+            "ros.clock.live_sensor",
+            "receive",
+            "Sensor-time stamping against live hardware, not only replay",
+            overrides={"use_sensor_time": True},
+        ),
+    ]
+
+
 def cases(profile, combinations=False):
     result = [
         Case("cli.readback", "readback", "CLI device/config/status readback"),
         Case("ros.passive", "live", "ROS clouds, packet recording, fields, rates, diagnostics"),
         Case("ros.launch", "launch", "Shipped ROS launch file with explicit safe overrides"),
+        *receive_cases(profile),
         Case(
             "python.offline", "offline", "Python CDR/object, batching, reset, invalid input parity"
         ),

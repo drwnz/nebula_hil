@@ -289,6 +289,9 @@ def execute(profile, directory, request):
         return observe(profile, directory, settings) | {"readback": readback}
     if operation == "live":
         return observe(profile, directory, capture=True)
+    if operation == "receive":
+        # An alternative receive path: multicast, sender-port filtering or sensor time.
+        return observe(profile, directory, request.get("overrides") or {})
     if operation in ("late", "soak", "active", "launch"):
         result = observe(
             profile,

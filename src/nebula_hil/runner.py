@@ -199,6 +199,7 @@ def execute(profile, args):
                         timeout=min(timeout, max(1, deadline - time.monotonic())),
                         capture=str(capture),
                         settings=case.settings,
+                        overrides=case.overrides,
                         fault=case.fault,
                     )
                 except (Exception, KeyboardInterrupt) as error:

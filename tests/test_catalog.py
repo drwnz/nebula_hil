@@ -46,7 +46,22 @@ def test_oversize_combinations(make_profile, profile_data):
 
 def test_missing_matrix_visible(make_profile, profile_data):
     profile_data["matrix"] = {}
-    assert sum(bool(case.blocked) for case in cases(make_profile(profile_data))) == 10
+    blocked = {case.name for case in cases(make_profile(profile_data)) if case.blocked}
+    # Six unconfigured settings, two undeclared receive paths and four external faults.
+    assert blocked == {
+        "config.return_mode",
+        "config.reflectance_mode",
+        "config.frame_rate",
+        "config.horizontal_roi",
+        "config.vertical_roi",
+        "config.time_sync",
+        "ros.multicast",
+        "ros.udp_source_port",
+        "fault.link",
+        "fault.power",
+        "fault.ptp",
+        "fault.control_plane",
+    }
 
 
 def test_empty_selection(make_profile):
@@ -73,3 +88,21 @@ def test_every_supported_value_is_planned(make_profile):
     for key, values in ENUMERATED.items():
         for value in values:
             assert f"config.{key}.{value}" in plan, f"{key}={value} has no visible coverage"
+
+
+def test_receive_paths_need_declared_sensor_configuration(make_profile, profile_data):
+    plan = {case.name: case for case in cases(make_profile(profile_data))}
+    assert "must already stream to a group" in plan["ros.multicast"].blocked
+    assert plan["ros.multicast"].overrides is None
+    assert plan["ros.udp_source_port"].blocked
+    # Live sensor-time needs no bench preparation, so it is always planned.
+    assert plan["ros.clock.live_sensor"].overrides == {"use_sensor_time": True}
+    assert not plan["ros.clock.live_sensor"].blocked
+
+    profile_data["receive"] = {"multicast_ip": "239.192.0.10", "udp_source_port": 8010}
+    plan = {case.name: case for case in cases(make_profile(profile_data))}
+    assert plan["ros.multicast"].overrides == {"multicast_ip": "239.192.0.10"}
+    assert plan["ros.udp_source_port"].overrides == {"udp_source_port": 8010}
+    assert not plan["ros.multicast"].blocked and not plan["ros.udp_source_port"].blocked
+    # Receive variants are passive: they must never demand mutation permissions.
+    assert not any(plan[name].control for name in ("ros.multicast", "ros.udp_source_port"))

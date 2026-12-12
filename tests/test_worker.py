@@ -130,3 +130,23 @@ def test_emergency_recovery_checks_readback(make_profile, profile_data, tmp_path
                 "expected_config": {"return_mode": "Dual"},
             },
         )
+
+
+def test_receive_variant_passes_parameter_overrides(make_profile, tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(worker, "observe", lambda p, d, params: seen.append(params) or {"ok": 1})
+    result = worker.execute(
+        make_profile(),
+        tmp_path,
+        {"operation": "receive", "overrides": {"multicast_ip": "239.192.0.10"}},
+    )
+    assert result == {"ok": 1} and seen == [{"multicast_ip": "239.192.0.10"}]
+
+
+def test_receive_variant_without_overrides_is_plain_observation(
+    make_profile, tmp_path, monkeypatch
+):
+    seen = []
+    monkeypatch.setattr(worker, "observe", lambda p, d, params: seen.append(params) or {})
+    worker.execute(make_profile(), tmp_path, {"operation": "receive"})
+    assert seen == [{}]
