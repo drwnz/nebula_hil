@@ -1,3 +1,4 @@
+import math
 import struct
 from copy import deepcopy
 from types import SimpleNamespace as NS
@@ -74,11 +75,30 @@ def test_invalid_field(datatype, count, offset):
         validate(message, "lidar")
 
 
-def test_radians():
+def test_native_azimuth_must_stay_inside_one_turn():
     message = cloud()
     message.fields.append(NS(name="azimuth", offset=12, datatype=7, count=1))
     message.data[12:16] = struct.pack("<f", 90)
-    with pytest.raises(AssertionError, match="radian"):
+    with pytest.raises(AssertionError, match="azimuth outside"):
+        validate(message, "lidar")
+    # The identical value is ordinary centidegrees on the extended topic.
+    validate(message, "lidar", layout="extended")
+
+
+def test_negative_azimuth_is_a_contract_break_not_a_wrap():
+    message = cloud()
+    message.fields.append(NS(name="azimuth", offset=12, datatype=7, count=1))
+    message.data[12:16] = struct.pack("<f", -0.5)
+    for layout in ("native", "extended"):
+        with pytest.raises(AssertionError, match="azimuth outside"):
+            validate(message, "lidar", layout=layout)
+
+
+def test_elevation_cannot_leave_the_vertical_half_turn():
+    message = cloud()
+    message.fields.append(NS(name="elevation", offset=12, datatype=7, count=1))
+    message.data[12:16] = struct.pack("<f", 2.0)
+    with pytest.raises(AssertionError, match="elevation outside"):
         validate(message, "lidar")
 
 
@@ -105,6 +125,7 @@ def test_probe_callback_counts_and_hash_rejection():
     probe.counts, probe.first, probe.last, probe.max_gap, probe.last_stamp = {}, {}, {}, {}, {}
     probe.hashes, probe.errors, probe.expected_hashes = [], [], None
     probe.effect, probe.max_skew_s = {}, 0.0
+    probe.profile = NS(ranges={})
     probe._cloud("seyond_points", cloud())
     assert probe.errors == []
     assert probe.counts["seyond_points"] == 1 and len(probe.hashes) == 1
@@ -280,6 +301,7 @@ def test_effects_are_checked_against_the_profile_and_the_measured_stream():
     probe.profile.bench = dict.fromkeys(
         ("multi_return", "varied_reflectance", "roi_steering", "host_traceable_clock"), False
     )
+    probe.profile.ranges = {"max_distance_m": 500.0}
     probe.max_skew_s = 0.0
     probe.effect = {}
     combine(probe.effect, measure(measured_cloud([(10, 3, 0.0, 0.0), (90, 3, 0.1, 0.0)])))
@@ -298,3 +320,141 @@ def test_resetting_measurement_drops_the_previous_window_evidence():
     probe.effect, probe.max_skew_s, probe.last_stamp = {"clouds": 5}, 9.0, {}
     probe.reset_measurement()
     assert probe.effect == {} and probe.max_skew_s == 0.0
+
+
+def full_cloud(points, stamp=(1, 0), layout="native"):
+    """A cloud carrying every field the per-point range checks read."""
+    data = bytearray()
+    for x, y, z, intensity, return_type, channel, point_time in points:
+        distance = math.sqrt(x * x + y * y + z * z)
+        azimuth = math.atan2(-y, x) % (2 * math.pi)
+        elevation = math.atan2(z, math.hypot(x, y))
+        if layout == "extended":
+            data += struct.pack(
+                "<fffBB2xH2xfffd",
+                x,
+                y,
+                z,
+                0,
+                return_type,
+                channel,
+                math.degrees(azimuth) * 100.0,
+                elevation,
+                distance,
+                stamp[0] + stamp[1] / 1e9 + point_time / 1e9,
+            )
+        else:
+            data += struct.pack(
+                "<fffBB2xH2xfffI4x",
+                x,
+                y,
+                z,
+                intensity,
+                return_type,
+                channel,
+                azimuth,
+                elevation,
+                distance,
+                point_time,
+            )
+    names = [("x", 0, 7), ("y", 4, 7), ("z", 8, 7), ("intensity", 12, 2)]
+    names += [("return_type", 13, 2), ("channel", 16, 4), ("azimuth", 20, 7)]
+    names += [("elevation", 24, 7), ("distance", 28, 7)]
+    if layout == "extended":
+        names[3] = ("intensity", 12, 2)
+        names += [("time_stamp", 32, 8)]
+        step = 40
+    else:
+        names += [("time_stamp", 32, 6)]
+        step = 40
+    return NS(
+        header=NS(frame_id="lidar", stamp=NS(sec=stamp[0], nanosec=stamp[1])),
+        height=1,
+        width=len(points),
+        point_step=step,
+        row_step=step * len(points),
+        fields=[NS(name=n, offset=o, datatype=t, count=1) for n, o, t in names],
+        is_bigendian=False,
+        is_dense=True,
+        data=data,
+    )
+
+
+HEALTHY = [(10.0, 2.0, 1.0, 120, 3, 7, 5_000_000)]
+ENVELOPE = {"max_distance_m": 500.0, "channels": 512, "max_point_time_s": 0.2}
+
+
+def test_a_well_formed_point_passes_every_range_check():
+    assert validate(full_cloud(HEALTHY), "lidar", ranges=ENVELOPE) == 1_000_000_000
+
+
+def test_a_point_beyond_the_published_range_fails():
+    far = [(400.0, 300.0, 0.0, 10, 3, 7, 0)]
+    validate(full_cloud(far), "lidar", ranges={"max_distance_m": 500.0})
+    with pytest.raises(AssertionError, match="distance outside"):
+        validate(full_cloud(far), "lidar", ranges={"max_distance_m": 150.0})
+
+
+def test_an_undeclared_range_bound_accepts_any_distance():
+    validate(full_cloud([(400.0, 300.0, 0.0, 10, 3, 7, 0)]), "lidar")
+
+
+def test_a_channel_outside_the_model_count_fails():
+    with pytest.raises(AssertionError, match="channel outside"):
+        validate(full_cloud([(1.0, 0.0, 0.0, 10, 3, 600, 0)]), "lidar", ranges=ENVELOPE)
+
+
+def test_a_return_type_outside_the_published_enum_fails():
+    with pytest.raises(AssertionError, match="outside the published enum"):
+        validate(full_cloud([(1.0, 0.0, 0.0, 10, 11, 7, 0)]), "lidar", ranges=ENVELOPE)
+
+
+def test_a_distance_that_contradicts_the_coordinates_fails():
+    message = full_cloud(HEALTHY)
+    message.data[28:32] = struct.pack("<f", 99.0)
+    with pytest.raises(AssertionError, match="distance disagrees"):
+        validate(message, "lidar", ranges=ENVELOPE)
+
+
+def test_a_point_timestamp_past_the_frame_fails():
+    late = [(1.0, 0.0, 0.0, 10, 3, 7, 500_000_000)]
+    with pytest.raises(AssertionError, match="into the frame"):
+        validate(full_cloud(late), "lidar", ranges=ENVELOPE)
+    validate(full_cloud(late), "lidar", ranges={"max_point_time_s": 1.0})
+
+
+def test_a_saturated_point_timestamp_fails_even_undeclared():
+    """The decoder clamps rather than wrapping, so the ceiling means a lost scan start."""
+    with pytest.raises(AssertionError, match="saturated"):
+        validate(full_cloud([(1.0, 0.0, 0.0, 10, 3, 7, 0xFFFFFFFF)]), "lidar")
+
+
+def test_extended_point_timestamps_are_absolute_and_never_precede_the_cloud():
+    message = full_cloud(HEALTHY, layout="extended")
+    assert validate(message, "lidar", ranges=ENVELOPE, layout="extended")
+    message.data[32:40] = struct.pack("<d", 0.5)
+    with pytest.raises(AssertionError, match="precede the cloud timestamp"):
+        validate(message, "lidar", ranges=ENVELOPE, layout="extended")
+
+
+def test_extended_point_timestamps_still_respect_the_frame_budget():
+    message = full_cloud([(1.0, 0.0, 0.0, 10, 3, 7, 900_000_000)], layout="extended")
+    with pytest.raises(AssertionError, match="into the frame"):
+        validate(message, "lidar", ranges=ENVELOPE, layout="extended")
+
+
+def test_an_intensity_outside_the_reflectance_width_fails():
+    message = full_cloud(HEALTHY)
+    message.fields[3] = NS(name="intensity", offset=12, datatype=7, count=1)
+    message.data[12:16] = struct.pack("<f", 300.0)
+    with pytest.raises(AssertionError, match="intensity outside"):
+        validate(message, "lidar", ranges=ENVELOPE)
+
+
+def test_a_widened_intensity_must_stay_integral():
+    """The aw layouts widen a uint8; a fraction means a wrong offset or scale."""
+    message = full_cloud(HEALTHY)
+    message.fields[3] = NS(name="intensity", offset=12, datatype=7, count=1)
+    message.data[12:16] = struct.pack("<f", 12.5)
+    with pytest.raises(AssertionError, match="not an integral reflectance"):
+        validate(message, "lidar", ranges=ENVELOPE)

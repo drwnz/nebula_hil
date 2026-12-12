@@ -14,6 +14,9 @@ import yaml
 from .capture import Capture
 from .clouds import combine, digest, measure, validate
 
+#: Each published topic carries its own field layout and angle contract.
+TOPIC_LAYOUTS = {"seyond_points": "native", "aw_points": "basic", "aw_points_ex": "extended"}
+
 
 def flag(diagnostics, key):
     """Diagnostic booleans reach us as True/False or 1/0 depending on the publisher."""
@@ -115,11 +118,11 @@ class RosProbe:
 
     def _cloud(self, topic, message):
         try:
-            # aw_points_ex intentionally converts azimuth to degrees; native only here.
-            stamp = (
-                validate(message, self.params["frame_id"])
-                if topic == "seyond_points"
-                else self._basic_cloud(message)
+            stamp = validate(
+                message,
+                self.params["frame_id"],
+                ranges=self.profile.ranges,
+                layout=TOPIC_LAYOUTS[topic],
             )
             now = time.monotonic()
             self.first.setdefault(topic, now)
@@ -145,17 +148,6 @@ class RosProbe:
                     self.hashes.append(digest(message))
         except Exception as error:
             self.errors.append(str(error))
-
-    def _basic_cloud(self, message):
-        # Validate all published layouts and xyz without treating extended azimuth as radians.
-        original = message.fields
-        try:
-            message.fields = [
-                field for field in original if field.name not in ("azimuth", "elevation")
-            ]
-            return validate(message, self.params["frame_id"])
-        finally:
-            message.fields = original
 
     def _packets(self, message):
         self.packet_count += len(message.packets)
@@ -371,6 +363,7 @@ class RosProbe:
             self.params,
             self.profile.limits,
             self.profile.bench,
+            self.profile.ranges,
             self.effect,
             self.rate("seyond_points"),
             self.max_skew_s,

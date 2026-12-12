@@ -45,6 +45,13 @@ REFLECTANCE_MODES = {"None", "Intensity", "Reflectivity"}
 #: Time sources whose offset this host can measure against its own clock.
 HOST_TRACEABLE = {"Host", "PTP", "NTP"}
 
+#: Per-point bounds that need a declared device envelope to be checkable.
+RANGE_CHECKS = {
+    "max_distance_m": "point range against the model's published maximum",
+    "channels": "channel and ring indices against the model's channel count",
+    "max_point_time_s": "scan-relative point timestamps against one frame",
+}
+
 #: seyond_config.py leaves the ROI untouched unless the profile moves it.
 ROI_UNCHANGED = 10000.0
 
@@ -197,7 +204,23 @@ def check_time_sync(params, limits, bench, skew, evidence):
     evidence.prove("time_sync", f"{sync} stamps within {skew:.3f} s of the host clock")
 
 
-def check(params, limits, bench, effect, rate, skew):
+def check_point_ranges(ranges, evidence):
+    """Record which declared per-point bounds every cloud was held to.
+
+    The contract checks that need no envelope - intensity width, the published
+    return-type enum, the angle contracts, distance against the coordinates and
+    the saturated-timestamp ceiling - run on every cloud and fail the case
+    directly, so they are not listed here.
+    """
+    for name, detail in RANGE_CHECKS.items():
+        setting = f"ranges.{name}"
+        if ranges.get(name) is None:
+            evidence.skip(setting, f"Not declared, so {detail} went unchecked")
+        else:
+            evidence.prove(setting, f"Every point checked: {detail} ({ranges[name]})")
+
+
+def check(params, limits, bench, ranges, effect, rate, skew):
     """Raise on a setting the sensor accepted and did not apply; return evidence."""
     evidence = Evidence()
     if not effect.get("clouds"):
@@ -207,4 +230,5 @@ def check(params, limits, bench, effect, rate, skew):
     check_frame_rate(params, limits, rate, evidence)
     check_roi(params, limits, bench, effect, evidence)
     check_time_sync(params, limits, bench, skew, evidence)
+    check_point_ranges(ranges, evidence)
     return evidence.to_dict()

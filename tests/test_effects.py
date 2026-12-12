@@ -27,11 +27,15 @@ EFFECT = {
 }
 
 
-def run(params=None, bench=None, effect=None, rate=10.0, skew=0.0, limits=None):
+RANGES = {"max_distance_m": 500.0, "channels": 512, "max_point_time_s": 0.2}
+
+
+def run(params=None, bench=None, effect=None, rate=10.0, skew=0.0, limits=None, ranges=None):
     return check(
         PARAMS | (params or {}),
         LIMITS | (limits or {}),
         BENCH | (bench or {}),
+        RANGES if ranges is None else ranges,
         EFFECT | (effect or {}),
         rate,
         skew,
@@ -103,7 +107,7 @@ def test_a_cloud_without_intensity_cannot_show_the_reflectance_mode():
     effect = {key: value for key, value in EFFECT.items() if key != "intensity"}
     assert (
         "intensity field"
-        in check(PARAMS, LIMITS, BENCH, effect, 10.0, 0.0)["unproven"]["reflectance_mode"]
+        in check(PARAMS, LIMITS, BENCH, RANGES, effect, 10.0, 0.0)["unproven"]["reflectance_mode"]
     )
 
 
@@ -182,11 +186,24 @@ def test_a_traceable_clock_fails_on_an_unsynchronised_sensor():
 def test_an_absent_reflectance_mode_is_not_the_mode_named_none():
     """A missing setting must not be read as the literal mode 'None'."""
     params = {key: value for key, value in PARAMS.items() if key != "reflectance_mode"}
-    evidence = check(params, LIMITS, BENCH, EFFECT, 10.0, 0.0)
+    evidence = check(params, LIMITS, BENCH, RANGES, EFFECT, 10.0, 0.0)
     assert "No documented intensity signature" in evidence["unproven"]["reflectance_mode"]
 
 
 def test_an_absent_return_mode_claims_nothing():
     params = {key: value for key, value in PARAMS.items() if key != "return_mode"}
-    evidence = check(params, LIMITS, BENCH, EFFECT, 10.0, 0.0)
+    evidence = check(params, LIMITS, BENCH, RANGES, EFFECT, 10.0, 0.0)
     assert "No documented return signature" in evidence["unproven"]["return_mode"]
+
+
+def test_declared_point_bounds_are_recorded_as_enforced():
+    evidence = run()
+    assert "Every point checked" in evidence["proven"]["ranges.max_distance_m"]
+    assert "512" in evidence["proven"]["ranges.channels"]
+
+
+def test_an_undeclared_point_bound_is_reported_as_unchecked():
+    evidence = run(ranges={"max_distance_m": 50.0})
+    assert "ranges.max_distance_m" in evidence["proven"]
+    assert "went unchecked" in evidence["unproven"]["ranges.channels"]
+    assert "went unchecked" in evidence["unproven"]["ranges.max_point_time_s"]

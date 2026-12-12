@@ -7,6 +7,21 @@ import math
 SIZES = {1: 1, 2: 1, 3: 2, 4: 2, 5: 4, 6: 4, 7: 4, 8: 8}
 DTYPES = {1: "i1", 2: "u1", 3: "i2", 4: "u2", 5: "i4", 6: "u4", 7: "f4", 8: "f8"}
 
+#: nebula_core_common ReturnType spans UNKNOWN..LAST_STRONGEST.
+RETURN_TYPES = frozenset(range(11))
+
+#: add_point() widens the wire reflectance to a uint8, whatever the layout.
+INTENSITY_MAX = 255
+
+#: to_scan_relative_timestamp_ns() saturates here instead of wrapping, so a
+#: point sitting on the ceiling means the scan start was lost, not that the
+#: sensor really fired 4.29 s into the frame.
+POINT_TIME_CLAMP_NS = 0xFFFFFFFF
+
+#: Angle contracts differ per topic. seyond_points publishes the native radian
+#: contract; aw_points_ex deliberately republishes azimuth in centidegrees.
+LAYOUTS = ("native", "basic", "extended")
+
 
 def column(cloud, field, data, endian):
     """One scalar field as a strided view; no per-point Python during a soak."""
@@ -21,7 +36,82 @@ def column(cloud, field, data, endian):
     )
 
 
-def validate(cloud, frame_id):
+def bound(name, values, low, high):
+    if values.min() < low or values.max() > high:
+        raise AssertionError(
+            f"{name} outside {low}..{high}: {float(values.min())}..{float(values.max())}"
+        )
+
+
+def check_points(cloud, data, endian, fields, layout, ranges):
+    """Per-point field bounds, which a misaligned or mis-scaled field violates.
+
+    Checks that follow from the driver's own contract always run. Checks that
+    need a device envelope run only where the profile declares one, and their
+    absence is reported rather than passed over.
+    """
+    import numpy as np
+
+    stamp = cloud.header.stamp.sec + cloud.header.stamp.nanosec / 1e9
+
+    def values(name):
+        return column(cloud, fields[name], data, endian) if name in fields else None
+
+    intensity = values("intensity")
+    if intensity is not None:
+        bound("intensity", intensity, 0, INTENSITY_MAX)
+        # The aw layouts widen a uint8 reflectance into a float, so a fractional
+        # value means the field was read at the wrong offset or scale.
+        if fields["intensity"].datatype in (7, 8) and not np.array_equal(
+            intensity, np.rint(intensity)
+        ):
+            raise AssertionError("Widened intensity is not an integral reflectance")
+
+    return_type = values("return_type")
+    if return_type is not None:
+        unknown = {int(value) for value in np.unique(return_type)} - RETURN_TYPES
+        if unknown:
+            raise AssertionError(f"Return types outside the published enum: {sorted(unknown)}")
+
+    for name, index in (("channel", "channels"), ("ring", "channels")):
+        column_values = values(name)
+        if column_values is not None and ranges.get(index) is not None:
+            bound(name, column_values, 0, ranges[index] - 1)
+
+    distance = values("distance")
+    if distance is not None:
+        if ranges.get("max_distance_m") is not None:
+            bound("distance", distance, 0.0, ranges["max_distance_m"])
+        # add_point() derives distance from the coordinates, so the two must agree.
+        norm = np.sqrt(
+            values("x").astype("f8") ** 2
+            + values("y").astype("f8") ** 2
+            + values("z").astype("f8") ** 2
+        )
+        tolerance = np.maximum(1e-3, 1e-4 * norm)
+        if not np.all(np.abs(distance - norm) <= tolerance):
+            raise AssertionError("distance disagrees with the published coordinates")
+
+    point_time = values("time_stamp")
+    if point_time is None:
+        return
+    if layout == "extended":
+        # The converter republishes the scan-relative offset as absolute seconds.
+        offsets = point_time - stamp
+        if offsets.min() < -1e-6:
+            raise AssertionError("Point timestamps precede the cloud timestamp")
+    else:
+        if point_time.max() >= POINT_TIME_CLAMP_NS:
+            raise AssertionError("Point timestamp saturated; the scan start was lost")
+        offsets = point_time.astype("f8") / 1e9
+    span = ranges.get("max_point_time_s")
+    if span is not None and offsets.max() > span:
+        raise AssertionError(
+            f"Point timestamps reach {float(offsets.max()):.6f} s into the frame, past {span} s"
+        )
+
+
+def validate(cloud, frame_id, *, ranges=None, layout="native"):
     if cloud.header.frame_id != frame_id:
         raise AssertionError(f"Wrong frame_id: {cloud.header.frame_id!r}")
     if cloud.width * cloud.height <= 0:
@@ -46,7 +136,7 @@ def validate(cloud, frame_id):
 
     data = memoryview(cloud.data)
     endian = ">" if cloud.is_bigendian else "<"
-    for name in ("x", "y", "z", "azimuth", "elevation"):
+    for name in ("x", "y", "z", "azimuth", "elevation", "distance"):
         if name not in fields:
             continue
         field = fields[name]
@@ -55,9 +145,14 @@ def validate(cloud, frame_id):
         values = column(cloud, field, data, endian)
         if not np.isfinite(values).all():
             raise AssertionError(f"Nonfinite {name}")
-        # Only native Seyond fields are angularly constrained by the caller.
-        if name in ("azimuth", "elevation") and np.abs(values).max() > 2 * math.pi + 0.01:
-            raise AssertionError(f"{name} is outside the native radian contract")
+        if name == "azimuth":
+            # add_point() normalises azimuth to a full turn before publishing it,
+            # so a negative value is a contract break, not a wrap-around.
+            high = 36000.0 if layout == "extended" else 2 * math.pi
+            bound(name, values, -0.01, high + 0.01)
+        elif name == "elevation":
+            bound(name, values, -math.pi / 2 - 0.01, math.pi / 2 + 0.01)
+    check_points(cloud, data, endian, fields, layout, ranges or {})
     return stamp.sec * 1_000_000_000 + stamp.nanosec
 
 
