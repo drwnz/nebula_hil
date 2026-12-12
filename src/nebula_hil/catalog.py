@@ -117,6 +117,22 @@ def cases(profile, combinations=False):
             control=True,
             disruptive=True,
         ),
+        # Recovery from the sensor's own control plane. Unlike fault.*, these need no
+        # managed switch, PDU or grandmaster, so an ordinary bench still gets coverage.
+        Case(
+            "recovery.stream_restart",
+            "stream_control",
+            "Streaming stop/start, outage reporting and configuration survival",
+            control=True,
+            disruptive=True,
+        ),
+        Case(
+            "recovery.reboot",
+            "reboot",
+            "Sensor reboot, stream recovery and configuration survival",
+            control=True,
+            disruptive=True,
+        ),
     ]
     for key in (
         "return_mode",

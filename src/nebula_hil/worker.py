@@ -124,7 +124,7 @@ def observe(
     active=False,
     launch=False,
 ):
-    from .ros_probe import RosProbe
+    from .ros_probe import RosProbe, flag
 
     overrides = dict(parameters or {})
     if active:
@@ -145,8 +145,7 @@ def observe(
         )
         if probe.params.get("time_sync") == "PTP":
             probe.until(
-                lambda: probe.diag.get("ptp_locked", "").lower() in ("true", "1"),
-                profile.limits["recovery_s"],
+                lambda: flag(probe.diag, "ptp_locked") is True, profile.limits["recovery_s"]
             )
         # Exclude discovery/warmup from throughput and RSS-growth measurement.
         probe.reset_measurement()
@@ -154,9 +153,7 @@ def observe(
         probe.rss_samples.clear()
         probe.spin(duration or profile.limits["observe_s"])
         probe.assert_stream()
-        if probe.params.get("time_sync") == "PTP" and probe.diag.get(
-            "ptp_locked", ""
-        ).lower() not in ("true", "1"):
+        if probe.params.get("time_sync") == "PTP" and flag(probe.diag, "ptp_locked") is not True:
             raise AssertionError("PTP lock was lost during normal observation")
         result = probe.metrics()
         if result["rss_growth_mb"] > profile.limits["max_rss_growth_mb"]:
@@ -195,53 +192,70 @@ def replay(profile, directory, capture):
         return probe.metrics() | {"matched_clouds": len(expected)}
 
 
-def fault(profile, directory, name):
-    from .ros_probe import RosProbe
+def disruption(profile, directory, *, down, up, expect, recovery=None, verify_config=False):
+    """Stream, interrupt, confirm the expected symptom, restore, confirm recovery."""
+    from .ros_probe import RosProbe, flag
 
-    hooks = profile.data["faults"][name]
+    recovery = recovery or profile.limits["recovery_s"]
+
     with RosProbe(profile, directory) as probe:
-        probe.until(
-            lambda: probe.counts.get("seyond_points", 0) >= profile.limits["min_clouds"],
-            profile.limits["discovery_s"],
-        )
-        if name == "ptp":
-            probe.until(
-                lambda: probe.diag.get("ptp_locked", "").lower() in ("true", "1"),
-                profile.limits["recovery_s"],
-            )
+
+        def streaming():
+            return probe.counts.get("seyond_points", 0) >= profile.limits["min_clouds"]
+
+        def locked(state):
+            return flag(probe.diag, "ptp_locked") is state
+
+        probe.until(streaming, profile.limits["discovery_s"])
+        if expect == "ptp":
+            probe.until(lambda: locked(True), profile.limits["recovery_s"])
+        before = snapshot(profile)["config"] if verify_config else None
         try:
-            run(hooks["down"], Path(directory) / "fault-down.log", profile.limits["command_s"])
+            down()
             probe.spin(1)  # Drain packets already in the NIC/DDS queues.
             count = probe.packet_count
             probe.spin(profile.limits["fault_s"])
-            if name in ("link", "power"):
+            if expect == "silence":
                 if probe.packet_count != count or probe.diag.get("level") != 3:
                     raise AssertionError(
-                        "Fault did not produce packet silence and stale diagnostics"
+                        "Disruption produced neither packet silence nor stale diagnostics"
                     )
-            elif name == "ptp":
-                probe.until(
-                    lambda: probe.diag.get("ptp_locked", "").lower() in ("false", "0"),
-                    profile.limits["recovery_s"],
-                )
+            elif expect == "ptp":
+                probe.until(lambda: locked(False), profile.limits["recovery_s"])
             else:
                 probe.assert_stream()
         finally:
-            run(hooks["up"], Path(directory) / "fault-up.log", profile.limits["command_s"])
+            up()
         probe.reset_measurement()
-        probe.until(
-            lambda: probe.counts.get("seyond_points", 0) >= profile.limits["min_clouds"],
-            profile.limits["recovery_s"],
-        )
-        if name == "ptp":
-            probe.until(
-                lambda: probe.diag.get("ptp_locked", "").lower() in ("true", "1"),
-                profile.limits["recovery_s"],
-            )
+        probe.until(streaming, recovery)
+        if expect == "ptp":
+            probe.until(lambda: locked(True), profile.limits["recovery_s"])
         probe.reset_measurement()
         probe.spin(profile.limits["observe_s"])
         probe.assert_stream()
-        return probe.metrics()
+        result = probe.metrics()
+        if before is not None:
+            # A disruption that silently discards measurement settings is a failure,
+            # even when the stream itself comes back.
+            kept = {key: value for key, value in before.items() if key in SETTINGS}
+            kept = {key: value for key, value in kept.items() if value is not None}
+            assert_settings(snapshot(profile)["config"], kept)
+            result["configuration_survived"] = sorted(kept)
+        return result
+
+
+def fault(profile, directory, name):
+    hooks = profile.data["faults"][name]
+    expect = {"link": "silence", "power": "silence", "ptp": "ptp"}.get(name, "stream")
+    return disruption(
+        profile,
+        directory,
+        down=lambda: run(
+            hooks["down"], Path(directory) / "fault-down.log", profile.limits["command_s"]
+        ),
+        up=lambda: run(hooks["up"], Path(directory) / "fault-up.log", profile.limits["command_s"]),
+        expect=expect,
+    )
 
 
 def execute(profile, directory, request):
@@ -322,6 +336,28 @@ def execute(profile, directory, request):
         return {"cycles": results}
     if operation == "fault":
         return fault(profile, directory, request["fault"])
+    if operation == "stream_control":
+        # Needs no managed switch or PDU: the sensor's own control plane stops the laser.
+        return disruption(
+            profile,
+            directory,
+            down=lambda: cli(profile, directory, ["--stop"]),
+            up=lambda: cli(profile, directory, ["--start"]),
+            expect="silence",
+            verify_config=True,
+        )
+    if operation == "reboot":
+        # --reboot reports its own failures without exiting nonzero, so observed
+        # silence followed by observed recovery is the only trustworthy oracle.
+        return disruption(
+            profile,
+            directory,
+            down=lambda: cli(profile, directory, ["--reboot"]),
+            up=lambda: None,
+            expect="silence",
+            recovery=profile.limits["reboot_s"],
+            verify_config=True,
+        )
     if operation == "recover_fault":
         command = profile.data["faults"][request["fault"]]["up"]
         run(command, Path(directory) / "emergency-up.log", profile.limits["command_s"])

@@ -15,6 +15,16 @@ from .capture import Capture
 from .clouds import digest, validate
 
 
+def flag(diagnostics, key):
+    """Diagnostic booleans reach us as True/False or 1/0 depending on the publisher."""
+    value = str(diagnostics.get(key, "")).strip().lower()
+    if value in ("true", "1"):
+        return True
+    if value in ("false", "0"):
+        return False
+    return None
+
+
 class RosProbe:
     def __init__(
         self,

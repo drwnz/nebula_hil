@@ -150,3 +150,87 @@ def test_receive_variant_without_overrides_is_plain_observation(
     monkeypatch.setattr(worker, "observe", lambda p, d, params: seen.append(params) or {})
     worker.execute(make_profile(), tmp_path, {"operation": "receive"})
     assert seen == [{}]
+
+
+def fake_probe(monkeypatch, **state):
+    from nebula_hil import ros_probe
+
+    class FakeProbe:
+        def __init__(self, *args, **kwargs):
+            self.counts = {"seyond_points": 10}
+            self.packet_count = state.get("packets", 0)
+            self.diag = {"level": state.get("level", 3)}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def until(self, predicate, timeout):
+            assert predicate()
+
+        def spin(self, seconds):
+            pass
+
+        def reset_measurement(self):
+            pass
+
+        def assert_stream(self):
+            pass
+
+        def metrics(self):
+            return {"counts": self.counts}
+
+    monkeypatch.setattr(ros_probe, "RosProbe", FakeProbe)
+
+
+@pytest.mark.parametrize(
+    "operation,expected",
+    [("stream_control", [["--stop"], ["--start"]]), ("reboot", [["--reboot"]])],
+)
+def test_control_plane_recovery_uses_the_real_cli(
+    make_profile, tmp_path, monkeypatch, operation, expected
+):
+    fake_probe(monkeypatch)
+    calls = []
+    monkeypatch.setattr(worker, "cli", lambda p, d, args: calls.append(args))
+    monkeypatch.setattr(worker, "snapshot", lambda p: {"config": {"return_mode": "Single"}})
+    result = worker.execute(make_profile(), tmp_path, {"operation": operation})
+    assert calls == expected
+    assert result["configuration_survived"] == ["return_mode"]
+
+
+def test_reboot_that_loses_configuration_fails(make_profile, tmp_path, monkeypatch):
+    fake_probe(monkeypatch)
+    monkeypatch.setattr(worker, "cli", lambda p, d, args: None)
+    readings = iter([{"config": {"return_mode": "Dual"}}, {"config": {"return_mode": "Single"}}])
+    monkeypatch.setattr(worker, "snapshot", lambda p: next(readings))
+    with pytest.raises(AssertionError, match="return_mode"):
+        worker.execute(make_profile(), tmp_path, {"operation": "reboot"})
+
+
+def test_stream_stop_without_silence_fails(make_profile, tmp_path, monkeypatch):
+    fake_probe(monkeypatch, level=0)
+    monkeypatch.setattr(worker, "cli", lambda p, d, args: None)
+    monkeypatch.setattr(worker, "snapshot", lambda p: {"config": {}})
+    with pytest.raises(AssertionError, match="silence"):
+        worker.execute(make_profile(), tmp_path, {"operation": "stream_control"})
+
+
+def test_control_plane_recovery_restarts_streaming_even_when_stop_fails(
+    make_profile, tmp_path, monkeypatch
+):
+    fake_probe(monkeypatch)
+    calls = []
+
+    def cli(profile, directory, args):
+        calls.append(args)
+        if args == ["--stop"]:
+            raise RuntimeError("Injected stop failure")
+
+    monkeypatch.setattr(worker, "cli", cli)
+    monkeypatch.setattr(worker, "snapshot", lambda p: {"config": {}})
+    with pytest.raises(RuntimeError, match="Injected"):
+        worker.execute(make_profile(), tmp_path, {"operation": "stream_control"})
+    assert calls == [["--stop"], ["--start"]]
