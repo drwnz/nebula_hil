@@ -299,13 +299,53 @@ class RosProbe:
                 "unsupported_packets",
                 "missing_calibration_packets",
                 "discarded_scans",
+                "sequence_gap_estimate",
             ):
                 if key not in self.diag:
                     raise AssertionError(f"Missing packet diagnostic: {key}")
-                if key != "packets" and int(self.diag[key]) != 0:
+                if key not in ("packets", "sequence_gap_estimate") and int(self.diag[key]) != 0:
                     raise AssertionError(f"Nonzero {key}: {self.diag[key]}")
+            # Lost packets are a budget rather than a hard zero: a lab network may
+            # drop one legitimately, but the allowance has to be declared, not assumed.
+            gaps = int(self.diag["sequence_gap_estimate"])
+            if gaps > self.profile.limits["max_sequence_gaps"]:
+                raise AssertionError(f"Estimated sequence gaps exceeded the budget: {gaps}")
             if self.diag["level"] > 1:
                 raise AssertionError(f"Unhealthy packet diagnostic: {self.diag}")
+            self.assert_receive_path()
+
+    def assert_receive_path(self):
+        """The driver reports where it is actually listening; acceptance must check it."""
+        if not self.params.get("launch_hw"):
+            return
+        for key in (
+            "passive_udp",
+            "receive_destination_ip",
+            "destination_from_sensor",
+            "control_plane",
+        ):
+            if key not in self.diag:
+                raise AssertionError(f"Missing receive diagnostic: {key}")
+        active = bool(self.params.get("setup_sensor"))
+        if flag(self.diag, "passive_udp") != (not active):
+            raise AssertionError(
+                f"passive_udp={self.diag['passive_udp']!r} contradicts setup_sensor={active}"
+            )
+        group = self.params.get("multicast_ip") or ""
+        reported = self.diag["receive_destination_ip"]
+        if group:
+            if reported != group:
+                raise AssertionError(f"Receiving on {reported!r}, not the group {group!r}")
+        elif not active:
+            if reported != self.params["host_ip"]:
+                raise AssertionError(
+                    f"Receiving on {reported!r}, not the host {self.params['host_ip']!r}"
+                )
+        elif flag(self.diag, "destination_from_sensor") is not True:
+            raise AssertionError(
+                "Active setup did not confirm the receive endpoint with the sensor: "
+                f"{self.diag['control_plane']!r}"
+            )
 
     def reset_measurement(self):
         self.counts.clear()

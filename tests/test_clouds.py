@@ -109,3 +109,107 @@ def test_probe_callback_counts_and_hash_rejection():
     probe.expected_hashes = ["incorrect", "incorrect"]
     probe._cloud("seyond_points", cloud())
     assert "differs" in probe.errors[0]
+
+
+def streaming_probe(limits=None, params=None, diag=None):
+    probe = RosProbe.__new__(RosProbe)
+    probe.profile = NS(
+        limits={
+            "min_clouds": 1,
+            "min_rate_hz": 1,
+            "max_gap_s": 30,
+            "max_sequence_gaps": 0,
+            **(limits or {}),
+        }
+    )
+    probe.params = {
+        "launch_hw": True,
+        "setup_sensor": False,
+        "host_ip": "192.0.2.100",
+        **(params or {}),
+    }
+    now = __import__("time").monotonic()
+    probe.counts = dict.fromkeys(("seyond_points", "aw_points", "aw_points_ex"), 3)
+    probe.first = dict.fromkeys(probe.counts, now - 1)
+    probe.last = dict.fromkeys(probe.counts, now)
+    probe.max_gap = dict.fromkeys(probe.counts, 0)
+    probe.packet_count = 10
+    probe.diag = {
+        "packets": "10",
+        "invalid_packets": "0",
+        "unsupported_packets": "0",
+        "missing_calibration_packets": "0",
+        "discarded_scans": "0",
+        "sequence_gap_estimate": "0",
+        "level": 0,
+        "passive_udp": "True",
+        "receive_destination_ip": "192.0.2.100",
+        "destination_from_sensor": "False",
+        "control_plane": "Passive UDP reception; sensor control disabled",
+    }
+    probe.diag.update(diag or {})
+    return probe
+
+
+def test_healthy_stream_accepted():
+    streaming_probe().assert_stream()
+
+
+def test_sequence_gaps_respect_the_declared_budget():
+    with pytest.raises(AssertionError, match="sequence gaps"):
+        streaming_probe(diag={"sequence_gap_estimate": "4"}).assert_stream()
+    streaming_probe(
+        limits={"max_sequence_gaps": 4}, diag={"sequence_gap_estimate": "4"}
+    ).assert_stream()
+
+
+def test_missing_sequence_gap_diagnostic_fails():
+    probe = streaming_probe()
+    del probe.diag["sequence_gap_estimate"]
+    with pytest.raises(AssertionError, match="sequence_gap_estimate"):
+        probe.assert_stream()
+
+
+@pytest.mark.parametrize("key", ["passive_udp", "receive_destination_ip", "control_plane"])
+def test_missing_receive_diagnostic_fails(key):
+    probe = streaming_probe()
+    del probe.diag[key]
+    with pytest.raises(AssertionError, match="Missing receive diagnostic"):
+        probe.assert_stream()
+
+
+def test_passive_flag_must_match_setup_sensor():
+    with pytest.raises(AssertionError, match="contradicts setup_sensor"):
+        streaming_probe(diag={"passive_udp": "False"}).assert_stream()
+
+
+def test_unexpected_receive_endpoint_fails():
+    with pytest.raises(AssertionError, match="not the host"):
+        streaming_probe(diag={"receive_destination_ip": "192.0.2.77"}).assert_stream()
+
+
+def test_multicast_must_be_received_on_the_group():
+    params = {"multicast_ip": "239.192.0.10"}
+    with pytest.raises(AssertionError, match="not the group"):
+        streaming_probe(params=params).assert_stream()
+    streaming_probe(params=params, diag={"receive_destination_ip": "239.192.0.10"}).assert_stream()
+
+
+def test_active_setup_must_confirm_the_endpoint_with_the_sensor():
+    params = {"setup_sensor": True}
+    diag = {"passive_udp": "False", "control_plane": "Destination query unavailable"}
+    with pytest.raises(AssertionError, match="did not confirm"):
+        streaming_probe(params=params, diag=diag).assert_stream()
+    streaming_probe(params=params, diag={**diag, "destination_from_sensor": "True"}).assert_stream()
+
+
+def test_replay_has_no_receive_path_to_check():
+    probe = streaming_probe(params={"launch_hw": False})
+    for key in (
+        "passive_udp",
+        "receive_destination_ip",
+        "destination_from_sensor",
+        "control_plane",
+    ):
+        del probe.diag[key]
+    probe.assert_stream()
