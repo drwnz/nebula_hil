@@ -1,5 +1,6 @@
 import json
 import xml.etree.ElementTree as ET
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -186,3 +187,30 @@ def test_doctor_no_execute_flag(make_profile, tmp_path, monkeypatch, capsys):
         == 0
     )
     assert calls == ["doctor"]
+
+
+@pytest.mark.parametrize("enabled,expected", [(False, "0"), (True, "1")])
+def test_agnocast_build_selected_by_profile(
+    make_profile, profile_data, tmp_path, monkeypatch, enabled, expected
+):
+    profile_data["enable_agnocast"] = enabled
+    profile = make_profile(profile_data)
+    captured = {}
+
+    def run(argv, log, timeout, *, env=None, cwd=None):
+        captured["env"] = env
+        (Path(cwd) / "result.json").write_text("{}")
+
+    monkeypatch.setattr(runner, "run", run)
+    runner.invoke(profile, tmp_path / "case", "live")
+    assert captured["env"]["ENABLE_AGNOCAST"] == expected
+
+
+def test_report_records_the_accepted_build(make_profile, profile_data, tmp_path, monkeypatch):
+    profile_data["expected_serial"] = "SERIAL"
+    profile_data["enable_agnocast"] = True
+    monkeypatch.setattr(runner, "invoke", lambda p, d, op, **o: fake_snapshot(p))
+    monkeypatch.setattr(runner.subprocess, "check_output", lambda *a, **k: "commit")
+    runner.execute(make_profile(profile_data), arguments(tmp_path, select=["ros.passive"]))
+    report = json.loads(next((tmp_path / "out").glob("*/report.json")).read_text())
+    assert report["metadata"]["enable_agnocast"] is True

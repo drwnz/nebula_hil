@@ -27,7 +27,9 @@ def invoke(profile, directory, operation, *, timeout=None, **options):
     request.write_text(json.dumps(dict(operation=operation, **options)))
     env = os.environ.copy()
     env["ROS_DOMAIN_ID"] = str(profile.data["ros_domain_id"])
-    env["ENABLE_AGNOCAST"] = "0"
+    # The zero-copy build is a distinct runtime contract, so the profile selects it
+    # explicitly and the report records which one was actually accepted.
+    env["ENABLE_AGNOCAST"] = "1" if profile.data.get("enable_agnocast") else "0"
     source = str(Path(__file__).resolve().parents[1])
     env["PYTHONPATH"] = source + os.pathsep + env.get("PYTHONPATH", "")
     command = [
@@ -107,8 +109,10 @@ def execute(profile, args):
     metadata = dict(
         profile=str(profile.path),
         model=profile.data["model"],
+        enable_agnocast=bool(profile.data.get("enable_agnocast")),
         started_utc=datetime.now(timezone.utc).isoformat(),
         scope="Only selected cases; not a proof of all internal function coverage",
+        scope_build="Accepts one build; the other value of enable_agnocast is untested here",
         permissions={
             key: getattr(args, key)
             for key in ("allow_control", "allow_disruption", "allow_external_faults", "stress")
