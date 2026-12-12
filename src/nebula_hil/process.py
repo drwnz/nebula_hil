@@ -1,0 +1,81 @@
+"""Bounded subprocesses, cooperative shutdown, and exclusive sensor ownership."""
+
+import fcntl
+import hashlib
+import os
+import signal
+import subprocess
+from contextlib import contextmanager
+from pathlib import Path
+
+
+class CommandError(RuntimeError):
+    pass
+
+
+def stop(process, timeout=10, group=False):
+    def send(sig):
+        try:
+            if group:
+                os.killpg(process.pid, sig)
+            elif process.poll() is None:
+                process.send_signal(sig)
+        except ProcessLookupError:
+            pass
+
+    send(signal.SIGINT)
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        send(signal.SIGTERM)
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            send(signal.SIGKILL)
+            process.wait()
+    if group:
+        # Reap descendants even when their parent exited before the deadline.
+        send(signal.SIGKILL)
+
+
+def run(argv, log, timeout, *, env=None, cwd=None):
+    log = Path(log)
+    with log.open("ab") as output:
+        process = subprocess.Popen(
+            argv,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            env=env,
+            cwd=cwd,
+            start_new_session=True,
+        )
+        try:
+            code = process.wait(timeout=timeout)
+        except BaseException:
+            stop(process, group=True)
+            raise
+        finally:
+            # Commands must not leave background grandchildren behind.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    if code:
+        raise CommandError(f"Command exited {code}; see {log}")
+
+
+@contextmanager
+def sensor_lock(identity):
+    root = Path.home() / ".cache" / "nebula-hil" / "locks"
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    name = hashlib.sha256(identity.encode()).hexdigest() + ".lock"
+    fd = os.open(root / name, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError("Another local HIL process owns this sensor") from error
+        yield
+    finally:
+        os.close(fd)

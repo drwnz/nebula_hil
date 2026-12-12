@@ -1,0 +1,188 @@
+import json
+import xml.etree.ElementTree as ET
+from types import SimpleNamespace
+
+import pytest
+
+from nebula_hil import runner
+from nebula_hil.catalog import Case
+from nebula_hil.report import write
+from nebula_hil.worker import assert_settings, setting_args
+
+
+def arguments(tmp_path, **overrides):
+    values = dict(
+        select=["ros.passive", "config.return_mode.Single"],
+        execute=True,
+        allow_control=True,
+        allow_disruption=True,
+        allow_external_faults=False,
+        confirm_serial="SERIAL",
+        stress=False,
+        require_all=True,
+        max_run_s=100,
+        output=str(tmp_path / "out"),
+        combinations=False,
+    )
+    return SimpleNamespace(**(values | overrides))
+
+
+def fake_snapshot(profile):
+    params = profile.parameters
+    return dict(
+        device=dict(serial_number="SERIAL"),
+        config={
+            key: params.get(key)
+            for key in (
+                "return_mode",
+                "reflectance_mode",
+                "time_sync",
+                "frame_rate",
+                "horizontal_roi",
+                "vertical_roi",
+            )
+        },
+    )
+
+
+def test_execute_needs_explicit_permission(make_profile, tmp_path):
+    with pytest.raises(ValueError, match="--execute"):
+        runner.execute(make_profile(), arguments(tmp_path, execute=False))
+
+
+def test_serial_guard_before_io(make_profile, tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "invoke", lambda *a, **k: pytest.fail("Must not contact device"))
+    with pytest.raises(ValueError, match="confirm-serial"):
+        runner.execute(make_profile(), arguments(tmp_path, confirm_serial="WRONG"))
+
+
+@pytest.mark.parametrize("fail_restore", [False, True])
+def test_failure_restores_and_reports(
+    make_profile, profile_data, tmp_path, monkeypatch, fail_restore
+):
+    profile_data["expected_serial"] = "SERIAL"
+    profile = make_profile(profile_data)
+    calls = []
+
+    def invoke(p, directory, operation, **options):
+        calls.append(operation)
+        if operation == "snapshot":
+            return fake_snapshot(p)
+        if operation == "configure":
+            raise RuntimeError("simulated sensor rejection")
+        if operation == "restore" and fail_restore:
+            raise RuntimeError("simulated restore failure")
+        return {}
+
+    monkeypatch.setattr(runner, "invoke", invoke)
+    monkeypatch.setattr(runner.subprocess, "check_output", lambda *a, **k: "commit")
+    assert runner.execute(profile, arguments(tmp_path)) == 1
+    assert calls[-1] == "restore"
+    report = json.loads(next((tmp_path / "out").glob("*/report.json")).read_text())
+    assert report["acceptance"] == "failed"
+    assert ("RESTORATION FAILED" in report["cases"][-1]["reason"]) == fail_restore
+
+
+def test_no_mutation_without_baseline(make_profile, profile_data, tmp_path, monkeypatch):
+    profile_data["expected_serial"] = "SERIAL"
+    calls = []
+
+    def invoke(p, directory, operation, **options):
+        calls.append(operation)
+        return fake_snapshot(p)
+
+    monkeypatch.setattr(runner, "invoke", invoke)
+    monkeypatch.setattr(runner.subprocess, "check_output", lambda *a, **k: "commit")
+    assert runner.execute(make_profile(profile_data), arguments(tmp_path, select=["config.*"])) == 2
+    assert calls == ["snapshot"]
+
+
+def test_restore_missing_value_refuses(make_profile):
+    case = Case("x", "configure", "x", settings={"return_mode": "Dual"})
+    with pytest.raises(ValueError, match="unavailable"):
+        runner.restorable({"config": {}}, case, make_profile())
+
+
+@pytest.mark.parametrize("value", ["UnrecognizedFirmwareMode", None])
+def test_unrestorable_mode_refused_before_mutation(make_profile, value):
+    case = Case("x", "configure", "x", settings={"return_mode": "Dual"})
+    with pytest.raises(ValueError):
+        runner.restorable({"config": {"return_mode": value}}, case, make_profile())
+
+
+def test_nan_readback_cannot_pass():
+    with pytest.raises(AssertionError):
+        assert_settings({"frame_rate": float("nan")}, {"frame_rate": 10})
+
+
+def test_roi_restores_pair(make_profile):
+    case = Case("x", "configure", "x", settings={"horizontal_roi": 0})
+    snap = {"config": dict(horizontal_roi=1, vertical_roi=2)}
+    assert runner.restorable(snap, case, make_profile()) == snap["config"]
+
+
+def test_active_refuses_readdressing(make_profile):
+    profile = make_profile()
+    snap = fake_snapshot(profile)
+    snap["config"]["frame_rate"] = 10
+    with pytest.raises(ValueError, match="network"):
+        runner.restorable(snap, Case("x", "active", "x"), profile)
+
+
+def test_settings_and_numeric_readback():
+    assert_settings(
+        {"frame_rate": 10.000001, "return_mode": "Dual"}, {"frame_rate": 10, "return_mode": "Dual"}
+    )
+    with pytest.raises(AssertionError):
+        assert_settings({"return_mode": "Single"}, {"return_mode": "Dual"})
+    assert setting_args({"return_mode": "Dual"}) == ["--return-mode", "Dual"]
+    with pytest.raises(ValueError):
+        setting_args({"sensor_ip": "192.0.2.1"})
+
+
+def test_report_partial_not_pass(tmp_path):
+    result = write(tmp_path, [dict(name="power", status="blocked", reason="No PDU")], {})
+    assert result["acceptance"] == "partial"
+    assert ET.parse(tmp_path / "junit.xml").getroot().get("skipped") == "1"
+
+
+def test_plan_no_io(make_profile, monkeypatch, capsys):
+    profile = make_profile()
+    monkeypatch.setattr(runner, "invoke", lambda *a, **k: pytest.fail("No hardware in plan"))
+    assert runner.main(["plan", "--profile", str(profile.path)]) == 0
+    assert json.loads(capsys.readouterr().out)[0]["name"] == "cli.readback"
+
+
+def test_parent_recovers_failed_fault_worker(make_profile, profile_data, tmp_path, monkeypatch):
+    profile_data["expected_serial"] = "SERIAL"
+    profile_data["faults"] = {"link": {"down": ["/bin/true"], "up": ["/bin/true"]}}
+    calls = []
+
+    def invoke(p, directory, operation, **options):
+        calls.append(operation)
+        if operation == "snapshot":
+            return fake_snapshot(p)
+        if operation == "fault":
+            raise RuntimeError("Worker died while link was down")
+        if operation == "recover_fault":
+            assert options["expected_config"]["return_mode"] == "Single"
+        return {}
+
+    monkeypatch.setattr(runner, "invoke", invoke)
+    monkeypatch.setattr(runner.subprocess, "check_output", lambda *a, **k: "commit")
+    args = arguments(tmp_path, select=["ros.passive", "fault.link"], allow_external_faults=True)
+    assert runner.execute(make_profile(profile_data), args) == 1
+    assert calls[-1] == "recover_fault"
+
+
+def test_doctor_no_execute_flag(make_profile, tmp_path, monkeypatch, capsys):
+    profile = make_profile()
+    calls = []
+    monkeypatch.setattr(runner, "invoke", lambda p, d, op: calls.append(op) or {"ready": True})
+    assert (
+        runner.main(
+            ["doctor", "--profile", str(profile.path), "--output", str(tmp_path / "artifacts")]
+        )
+        == 0
+    )
+    assert calls == ["doctor"]

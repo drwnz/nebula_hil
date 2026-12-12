@@ -1,0 +1,54 @@
+# Bench Acceptance Checklist
+
+## Before Arming
+
+- Record exact sensor serial, model, firmware, mounting and native packet format.
+- Use a dedicated bench; disconnect vehicle/autonomy consumers. Verify optical and
+  electrical safety and avoid aiming into people or reflective hazards.
+- Retain an independent management path and original configuration outside this host.
+- Approve each parameter-matrix value using the device's actual documentation and
+  readback. Include all supported return/time/reflectance modes, ROI bounds and frame
+  rates; explain unsupported values in profile notes. Example matrices are not proof
+  of hardware support.
+- Supply genuine model/device calibration, including the matching compact angle
+  table. Check that passive UDP already works before enabling any mutation test.
+- Confirm host address, ports, namespace/domain, multicast topology if used, target
+  destination, and absence of competing drivers.
+- Review paired external fault hooks. They must be bounded, idempotent, and unable
+  to cut the host's only management network/power path.
+- Review rate, gap, memory and convergence budgets against the actual selected frame
+  rate, host resources, and DDS settings. Do not increase thresholds merely to hide
+  unexplained failures.
+
+## Run Order
+
+1. `plan`: review admitted/blocked coverage without device access.
+2. `doctor`: verify CLI, compiled bindings, calibration and ROS installation.
+3. Passive baseline, shipped launch, Python batching/CDR/reset, both timestamp
+   selections, ROS replay, and calibration download checks.
+4. One-factor configuration tests, exact-network active ROS setup, and restart cycles.
+5. Approved link/control-plane/PTP/power faults with independent recovery available.
+6. Long soak and, where justified, the declared Cartesian configuration matrix.
+7. Review all JSON/JUnit/logs, blocked coverage, and restoration evidence, then
+   independently verify the device's final configuration and streaming state.
+
+## Additional Physical Oracles
+
+These checks are not automatically certified by the generic runner:
+
+- Surveyed targets for absolute range, axis orientation, vertical envelope, ring
+  mapping, calibration accuracy and FoV/ROI boundaries.
+- A controlled multi-target/partially transmissive scene for strongest/furthest
+  echo selection and individual return labels, not merely config readback.
+- Known-intensity/reflectivity targets for reflectance response and saturation.
+- External timing instrumentation for absolute PTP offset, grandmaster/profile
+  correctness, leap/clock-step handling and inter-sensor timing.
+- A controlled network for multicast sender filtering, MTU effects, packet loss,
+  duplication, reordering, congestion, rate limits and externally observed loss counts.
+- A redundant management path for persistent sensor IP/mask/gateway readdressing.
+- Thermal/electrical/environmental tests and optical/functional-safety certification.
+
+ROS/Python parity intentionally shares the native decoder, so it is an interface
+oracle, not an independent physical/vendor decoding oracle. Nebula's unit tests
+against SDK geometry and checksum known answers remain necessary. A report with
+all selected automated cases passing does not imply these physical checks passed.

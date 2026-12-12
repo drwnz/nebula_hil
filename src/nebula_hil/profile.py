@@ -1,0 +1,159 @@
+"""Strict, hardware-specific acceptance contracts; no guessed firmware capabilities."""
+
+import ipaddress
+import math
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+
+MODELS = {"FalconK", "RobinW", "RobinE1X", "HummingbirdD1"}
+SETTINGS = {
+    "return_mode": {"Single", "Dual", "StrongestFurthest"},
+    "reflectance_mode": {"None", "Intensity", "Reflectivity"},
+    "time_sync": {"Host", "PTP", "GPS", "File", "NTP"},
+    "frame_rate": None,
+    "horizontal_roi": None,
+    "vertical_roi": None,
+}
+FAULTS = {"link", "power", "ptp", "control_plane"}
+
+
+def validate_setting(name, value):
+    if name not in SETTINGS:
+        raise ValueError(f"Unsupported setting: {name}")
+    if SETTINGS[name] is not None:
+        if not isinstance(value, str) or value not in SETTINGS[name]:
+            raise ValueError(f"Unsupported {name}: {value!r}")
+    elif isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"{name} requires finite numbers")
+    elif name == "frame_rate" and not 5 <= value <= 20:
+        raise ValueError("frame_rate must be in 5..20")
+
+
+def positive(value, name):
+    if isinstance(value, bool) or not isinstance(value, (float, int)):
+        raise ValueError(f"{name} must be a finite positive number")
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(f"{name} must be a finite positive number")
+    return value
+
+
+@dataclass(frozen=True)
+class Profile:
+    path: Path
+    data: dict
+
+    @classmethod
+    def load(cls, path):
+        path = Path(path).resolve()
+        data = yaml.safe_load(path.read_text())
+        if not isinstance(data, dict):
+            raise ValueError("Profile must be a mapping")
+        allowed = {
+            "model",
+            "expected_serial",
+            "nebula_source",
+            "python",
+            "parameters",
+            "limits",
+            "matrix",
+            "faults",
+            "ros_domain_id",
+            "notes",
+        }
+        if set(data) - allowed:
+            raise ValueError(f"Unknown profile keys: {sorted(set(data) - allowed)}")
+        if data.get("model") not in MODELS:
+            raise ValueError(f"model must be one of {sorted(MODELS)}")
+        for name in ("nebula_source", "python"):
+            if not isinstance(data.get(name), str) or not Path(data[name]).is_absolute():
+                raise ValueError(f"{name} must be an absolute path")
+        serial = data.get("expected_serial", "")
+        if not isinstance(serial, str):
+            raise ValueError("expected_serial must be a string")
+        params = data.get("parameters")
+        if not isinstance(params, dict):
+            raise ValueError("parameters must be a mapping")
+        if params.get("sensor_model") != data["model"]:
+            raise ValueError("model and parameters.sensor_model must match")
+        for name in ("sensor_ip", "host_ip"):
+            ipaddress.IPv4Address(params.get(name, ""))
+        if not isinstance(params.get("frame_id"), str) or not params["frame_id"]:
+            raise ValueError("frame_id is required")
+        if params.get("setup_sensor") is not False:
+            raise ValueError(
+                "parameters.setup_sensor must be false; active tests opt in separately"
+            )
+        if params.get("launch_hw") is not True:
+            raise ValueError("parameters.launch_hw must be true")
+        if type(params.get("use_sensor_time")) is not bool:
+            raise ValueError("use_sensor_time must be explicit boolean")
+        if params.get("return_mode") not in SETTINGS["return_mode"]:
+            raise ValueError("An explicit valid return_mode is required")
+        for name in ("udp_port", "udp_message_port", "udp_status_port"):
+            if type(params.get(name)) is not int or not 1 <= params[name] <= 65535:
+                raise ValueError(f"{name} must be in 1..65535")
+        domain = data.get("ros_domain_id")
+        if type(domain) is not int or not 0 <= domain <= 101:
+            raise ValueError("Use a dedicated ros_domain_id in 0..101")
+        limits = data.get("limits", {})
+        defaults = dict(
+            observe_s=10,
+            discovery_s=20,
+            recovery_s=60,
+            fault_s=5,
+            soak_s=600,
+            min_clouds=3,
+            min_rate_hz=1,
+            max_gap_s=3,
+            max_rss_mb=1024,
+            max_rss_growth_mb=128,
+            capture_mb=64,
+            command_s=120,
+            restart_cycles=3,
+            late_subscriber_s=3,
+        )
+        if not isinstance(limits, dict) or set(limits) - defaults.keys():
+            raise ValueError("Unknown limits; consult the example profile")
+        limits = defaults | limits
+        for name, value in limits.items():
+            positive(value, name)
+        for name in ("min_clouds", "restart_cycles"):
+            if type(limits[name]) is not int:
+                raise ValueError(f"{name} must be an integer")
+        data["limits"] = limits
+        matrix = data.get("matrix", {})
+        if not isinstance(matrix, dict) or set(matrix) - SETTINGS.keys():
+            raise ValueError("Unknown matrix setting")
+        for setting, values in matrix.items():
+            if not isinstance(values, list) or not values:
+                raise ValueError(f"{setting} requires a nonempty value list")
+            if len(values) > 64 or len({str(value) for value in values}) != len(values):
+                raise ValueError(f"{setting} has too many or duplicate values")
+            for value in values:
+                validate_setting(setting, value)
+        faults = data.get("faults", {})
+        if not isinstance(faults, dict) or set(faults) - FAULTS:
+            raise ValueError("Unknown fault")
+        for name, hooks in faults.items():
+            if not isinstance(hooks, dict) or set(hooks) != {"down", "up"}:
+                raise ValueError(f"{name} requires down and up argv lists")
+            for command in hooks.values():
+                if (
+                    not isinstance(command, list)
+                    or not command
+                    or not all(isinstance(x, str) and x for x in command)
+                ):
+                    raise ValueError("Fault hooks must be nonempty argv lists, never shell strings")
+                if not Path(command[0]).is_absolute():
+                    raise ValueError("Fault hook executables must use absolute paths")
+        return cls(path, data)
+
+    @property
+    def limits(self):
+        return self.data["limits"]
+
+    @property
+    def parameters(self):
+        return self.data["parameters"].copy()

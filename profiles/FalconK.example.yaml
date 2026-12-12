@@ -1,0 +1,59 @@
+# Template only. Replace addresses/serial and approve capabilities for your firmware.
+model: FalconK
+expected_serial: REPLACE_WITH_DEVICE_SERIAL
+nebula_source: /home/drwnz/nebula_dev/nebula_seyond_stack
+python: /usr/bin/python3
+ros_domain_id: 73
+parameters:
+  sensor_model: FalconK
+  sensor_ip: 192.0.2.10
+  host_ip: 192.0.2.100
+  netmask: 255.255.255.0
+  gateway: 0.0.0.0
+  udp_port: 8010
+  udp_message_port: 8010
+  udp_status_port: 8010
+  launch_hw: true
+  setup_sensor: false
+  use_sensor_time: false
+  frame_id: seyond_hil
+  return_mode: Single
+  reflectance_mode: Reflectivity
+  time_sync: Host
+  frame_rate: 0.0
+  horizontal_roi: 10000.0
+  vertical_roi: 10000.0
+  # Required for compact formats. Use an existing local model-matching file.
+  calibration_file: ""
+limits:
+  observe_s: 10
+  discovery_s: 20
+  recovery_s: 60
+  fault_s: 5
+  soak_s: 600
+  min_clouds: 3
+  min_rate_hz: 1
+  max_gap_s: 3
+  max_rss_mb: 1024
+  max_rss_growth_mb: 128
+  capture_mb: 64
+  command_s: 120
+  restart_cycles: 5
+  late_subscriber_s: 3
+# These are driver-supported candidates, NOT verified device capabilities.
+# Remove unsupported values, document why, and use hardware-approved ROI/rate values.
+matrix:
+  return_mode: [Single, Dual, StrongestFurthest]
+  reflectance_mode: [Intensity, Reflectivity]
+  frame_rate: [5.0, 10.0, 20.0]
+  horizontal_roi: [0.0]
+  vertical_roi: [0.0]
+  time_sync: [Host, PTP]
+# Hooks must be idempotent absolute argv lists. No shell expansion is performed.
+# Example shape ONLY; provide your lab's actual managed switch/PDU/PTP helpers:
+# faults:
+#   link:
+#     down: [/absolute/path/to/lab-switch, disable-sensor-port]
+#     up: [/absolute/path/to/lab-switch, enable-sensor-port]
+faults: {}
+notes: Replace this with firmware, lab topology, scene/target, grandmaster, and approved limits.
