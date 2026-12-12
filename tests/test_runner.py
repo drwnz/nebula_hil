@@ -214,3 +214,45 @@ def test_report_records_the_accepted_build(make_profile, profile_data, tmp_path,
     runner.execute(make_profile(profile_data), arguments(tmp_path, select=["ros.passive"]))
     report = json.loads(next((tmp_path / "out").glob("*/report.json")).read_text())
     assert report["metadata"]["enable_agnocast"] is True
+
+
+def test_report_separates_proved_settings_from_merely_accepted_ones(tmp_path):
+    results = [
+        {
+            "name": "config.return_mode.Single",
+            "status": "passed",
+            "metrics": {
+                "effects": {
+                    "proven": {"return_mode": "Every point is a single strongest return"},
+                    "unproven": {"frame_rate": "Profile leaves the sensor's frame rate unchanged"},
+                }
+            },
+        },
+        {
+            "name": "config.return_mode.Dual",
+            "status": "passed",
+            "metrics": {
+                "effects": {
+                    "proven": {},
+                    "unproven": {"return_mode": "Only first returns in this scene"},
+                }
+            },
+        },
+        {"name": "cli.readback", "status": "passed", "metrics": {}},
+        {"name": "fault.link", "status": "blocked", "reason": "no hooks"},
+    ]
+    report = write(tmp_path, results, {"model": "FalconK"})
+    coverage = report["functional_coverage"]
+    assert coverage["proven"]["return_mode"] == {
+        "Every point is a single strongest return": ["config.return_mode.Single"]
+    }
+    # The same setting is proved by one case and unproven by another; both show.
+    assert coverage["unproven"]["return_mode"] == {
+        "Only first returns in this scene": ["config.return_mode.Dual"]
+    }
+    assert "frame_rate" in coverage["unproven"] and "frame_rate" not in coverage["proven"]
+
+
+def test_report_coverage_is_empty_without_any_measured_effects(tmp_path):
+    report = write(tmp_path, [{"name": "cli.readback", "status": "passed"}], {})
+    assert report["functional_coverage"] == {"proven": {}, "unproven": {}}
