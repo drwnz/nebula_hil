@@ -133,7 +133,10 @@ digest, which the CLI must still accept).
 
 Calibration: `anglehv-garbage` (not a table at all), `anglehv-short` (well formed
 but below the model's minimum, which the size gate must reject rather than index
-past), and `anglehv-truncated` (declared size larger than the bytes delivered).
+past), and `anglehv-truncated` (declared size larger than the bytes delivered,
+which must be discarded outright: a kept wrapper puts every entry one header out
+of phase, clears the size gate anyway, and places points at wrong angles with no
+warning, the only sign being a point count that quietly falls).
 
 `http-keepalive` is worth singling out. The default reply carries
 `Connection: close`, as embedded sensor servers do; this fault restores HTTP/1.1

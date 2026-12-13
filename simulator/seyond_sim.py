@@ -258,8 +258,10 @@ class ControlHttp(BaseHTTPRequestHandler):
                 self._reply(short, content_type="application/octet-stream")
                 return
             if "anglehv-truncated" in st.faults:
-                # Declared size larger than the bytes delivered: normalize_angle_hv_table
-                # refuses to strip the wrapper rather than reading past the buffer.
+                # Declared size larger than the bytes delivered. The table must
+                # be discarded, not kept with its wrapper: keeping it leaves
+                # every entry one header out of phase, still clears the size
+                # gate, and decodes points at wrong angles with nothing said.
                 table = st.anglehv_table()
                 self._reply(table[:-64], content_type="application/octet-stream")
                 return
