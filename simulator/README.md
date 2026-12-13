@@ -1,0 +1,119 @@
+# Seyond sensor simulator
+
+A loopback stand-in for a Seyond LiDAR: it speaks the HTTP and TCP control
+protocol the driver actually uses, and emits real wire-format UDP point packets.
+It exists so the driver and this framework can be exercised — including every
+malformed-input path — without a device on the bench.
+
+It is a test fixture, not a model of a sensor's optics. Geometry is synthetic:
+angles sweep so successive frames differ, and radii and reflectances vary so a
+constant field is visible as a fault. Nothing here should be read as a
+specification of how a real unit behaves.
+
+## Why it can be trusted
+
+`seyond_packets.py` builds packets field by field from the same layout as
+`nebula_seyond_decoders/include/nebula_seyond_decoders/seyond_packet.hpp`, and
+asserts every struct size against that header's `static_assert` values, so a
+layout drift on either side fails loudly instead of producing packets the
+decoder quietly drops.
+
+The builder was cross-checked once against the real structs: a packet built here
+was parsed by the C++ header and round-tripped every field — including the signed
+11-bit angle differences, the 9-bit `scan_id` and the 17-bit radius — and
+`seyond_packet_is_valid()` accepted its CRC-32C. A simulator that is merely
+*plausible* proves nothing; this one is byte-identical to what the decoder reads.
+
+## Coverage
+
+All four models the driver supports, and all four of its parse paths:
+
+| Model | Layout | Item type | Decoder path | Calibration |
+| ----- | ------ | --------- | ------------ | ----------- |
+| FalconK | sphere | 1 | `parse_falcon_k` | compiled-in tables |
+| RobinW | sphere | 7 | `parse_robin_w_e1x` | none required |
+| RobinW | compact | 13 | `parse_robin_compact` | anglehv table required |
+| RobinE1X | sphere | 5 | `parse_robin_w_e1x` | none required |
+| RobinE1X | compact | 19 | `parse_robin_compact` | anglehv table required |
+| HummingbirdD1 | compact | 22 | `parse_hummingbird_d1` | anglehv table required |
+
+FalconK has no compact layout and HummingbirdD1 has no enhanced one, so
+`--layout` is clamped to whichever the model actually supports rather than
+emitting packets the decoder is right to reject.
+
+Compact layouts are rejected outright unless an anglehv calibration table is
+present and large enough, so the simulator serves a generated table sized exactly
+to each model's gate (`has_compact_calibration`), wrapped in the data-packet
+header the sensor puts on it and the driver strips. Table angles are laid out to
+fall inside the compact field-of-view gate, which silently drops beams outside it.
+
+Two sensor behaviours are mirrored deliberately, because without them the driver
+looks broken when it is not:
+
+- The driver writes three fields to `udp_ports_ip` but reads a fourth back for
+  the destination IP, so the simulator appends it on read, as a real unit does.
+- Calibration files are served over the TCP binary protocol the CLI expects — a
+  4-byte big-endian length, the body, then an optional 32-digit MD5 trailer — not
+  as a text reply, and `get_status`/`get_mode_status` answer in the key=value and
+  `mode,premode,status,ms` forms the CLI parses.
+- `SeyondHwInterface::requires_direct_start_command()` excludes HummingbirdD1, so
+  a D1 is never sent `start` and must stream on its own. `--require-start`
+  therefore does not apply to that model.
+
+## Running it
+
+Start the simulator, then point the driver or the framework at loopback:
+
+```bash
+python3 simulator/seyond_sim.py --model RobinW --layout compact --require-start
+python3 -m nebula_hil run --profile profiles/Simulator.RobinW.yaml --execute
+```
+
+There is one profile per model — `profiles/Simulator.<Model>.yaml` — each on its
+own `ros_domain_id` so runs do not collide. They differ from the lab examples in
+four honest ways: loopback addresses and a `SIM…` serial; `setup_sensor: true`,
+since there is a control plane to exercise; `channels` set to the bound the
+decoder can structurally emit for that model; and `bench` flags that claim only
+what the simulator can actually demonstrate. `time_sync` is restricted to `Host`:
+PTP needs a grandmaster, so it is reported blocked rather than failed.
+
+Compact models need a calibration table on disk, because the framework's passive
+baseline runs with `setup_sensor: false` and the driver therefore never fetches
+one. Generate it once per model; the profiles already point at these paths, and
+`simulator/generated/` is git-ignored:
+
+```bash
+for m in RobinW RobinE1X HummingbirdD1; do
+  python3 simulator/seyond_sim.py --model "$m" \
+    --dump-anglehv "simulator/generated/$m.anglehv.bin" --dump-only
+done
+```
+
+Useful flags: `--model`, `--layout`, `--require-start`, `--blocks`, `--packets`,
+`--rate`, `--duration`, `--stall-after`/`--stall-s`, `--log-commands`,
+`--dump-anglehv`/`--dump-only`, and `--fault` (repeatable).
+
+## Fault modes
+
+Each `--fault` injects a case the driver claims to defend against, so the defence
+is tested rather than assumed.
+
+Packet plane: `bad-checksum`, `truncated`, `runt`, `oversize-size-field`,
+`undersize-size-field`, `giant-item-number`, `unsupported-type`,
+`mismatched-return-mode`, `duplicate-frames`, `reordered-frames`, `frozen-index`,
+`no-last-subframe`, `never-first-subframe`, `allow-oversize-datagram`.
+
+Control plane: `http-500`, `http-error-reply`, `http-timeout`, `http-keepalive`,
+`huge-http-response`, `tcp-timeout`, `tcp-error-reply`, `reject-set`.
+
+Calibration download: `cal-md5-mismatch` (a corrupt trailer, which the CLI must
+refuse rather than write) and `cal-no-trailer` (older firmware that omits the
+digest, which the CLI must still accept).
+
+Calibration: `anglehv-garbage` (not a table at all), `anglehv-short` (well formed
+but below the model's minimum, which the size gate must reject rather than index
+past), and `anglehv-truncated` (declared size larger than the bytes delivered).
+
+`http-keepalive` is worth singling out. The default reply carries
+`Connection: close`, as embedded sensor servers do; this fault restores HTTP/1.1
+keep-alive, which is what a proxy or a different firmware would do.
