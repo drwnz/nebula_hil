@@ -285,3 +285,54 @@ def test_report_separates_proved_settings_from_merely_accepted_ones(tmp_path):
 def test_report_coverage_is_empty_without_any_measured_effects(tmp_path):
     report = write(tmp_path, [{"name": "cli.readback", "status": "passed"}], {})
     assert report["functional_coverage"] == {"proven": {}, "unproven": {}}
+
+
+def test_blocked_reason_reports_the_run_ending_first(tmp_path):
+    """An interrupted or expired run says so, not what the case still needed."""
+    args = arguments(tmp_path, allow_control=False)
+    control = Case("config.x", "configure", "x", control=True)
+    replay = Case("ros.replay", "replay", "x")
+    ready = dict(fatal="", expired=False, baseline_ok=True, capture_ok=True)
+
+    assert runner.blocked_reason(control, args, **ready | {"fatal": "Operator interrupted"}) == (
+        "Operator interrupted"
+    )
+    assert runner.blocked_reason(control, args, **ready | {"expired": True}) == (
+        "Total run deadline reached"
+    )
+    # With the run still live, the case's own admission is what blocks it.
+    assert runner.blocked_reason(control, args, **ready) == "requires --allow-control"
+    assert runner.blocked_reason(replay, args, **ready) == ""
+    assert "packet capture" in runner.blocked_reason(replay, args, **ready | {"capture_ok": False})
+    assert "baseline" in runner.blocked_reason(
+        control, arguments(tmp_path), **ready | {"baseline_ok": False}
+    )
+
+
+def test_a_failed_baseline_blocks_the_cases_that_depend_on_it(
+    make_profile, profile_data, tmp_path, monkeypatch
+):
+    """A capture that was never completed must not be offered to later cases."""
+    profile_data["matrix"] = {"return_mode": ["Single"]}
+    profile_data["expected_serial"] = "SERIAL"
+    monkeypatch.setattr(
+        runner,
+        "invoke",
+        lambda profile, directory, operation, **options: (
+            fake_snapshot(profile)
+            if operation == "snapshot"
+            else (_ for _ in ()).throw(RuntimeError("no stream"))
+        ),
+    )
+    args = arguments(
+        tmp_path,
+        select=["ros.passive", "ros.replay"],
+        require_all=False,
+        allow_control=False,
+    )
+    runner.execute(make_profile(profile_data), args)
+    report = json.loads(next(Path(args.output).rglob("report.json")).read_text())
+    cases = {item["name"]: item for item in report["cases"]}
+    assert cases["ros.passive"]["status"] == "failed"
+    assert cases["ros.replay"]["status"] == "blocked"
+    assert "packet capture" in cases["ros.replay"]["reason"]

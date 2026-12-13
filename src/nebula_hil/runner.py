@@ -80,6 +80,29 @@ def restorable(snapshot, case, profile):
     return original
 
 
+#: Operations that consume the packet capture ros.passive records.
+CAPTURE_DEPENDENT = ("offline", "replay", "clock_replay", "download")
+
+
+def blocked_reason(case, args, *, fatal, expired, baseline_ok, capture_ok):
+    """Why this case cannot run, in precedence order; empty when it can run.
+
+    The first match wins. A run that was interrupted or has passed its deadline
+    says so, instead of naming a dependency the case never reached.
+    """
+    if fatal:
+        return fatal
+    if expired:
+        return "Total run deadline reached"
+    if admission := case.admission(args):
+        return admission
+    if case.control and not baseline_ok:
+        return "Requires a successful ros.passive baseline in this run"
+    if case.operation in CAPTURE_DEPENDENT and not capture_ok:
+        return "Requires a successful ros.passive packet capture in this run"
+    return ""
+
+
 def selected_cases(profile, patterns, combinations=False):
     result = [
         case
@@ -134,6 +157,7 @@ def execute(profile, args):
         metadata["nebula_source_commit"] = "unavailable"
     results = []
     capture = output / "ros.passive" / "packets.cdr"
+    capture_ok = False
     deadline = time.monotonic() + args.max_run_s
     fatal = ""
     baseline_ok = False
@@ -148,18 +172,14 @@ def execute(profile, args):
                     f"Wrong sensor: expected serial {expected_serial!r}, got {actual_serial!r}"
                 )
             for case in selected:
-                reason = case.admission(args)
-                if fatal:
-                    reason = fatal
-                if case.control and not baseline_ok:
-                    reason = "Requires a successful ros.passive baseline in this run"
-                if time.monotonic() >= deadline:
-                    reason = "Total run deadline reached"
-                if (
-                    case.operation in ("offline", "replay", "clock_replay", "download")
-                    and not capture.exists()
-                ):
-                    reason = "Requires a successful ros.passive packet capture in this run"
+                reason = blocked_reason(
+                    case,
+                    args,
+                    fatal=fatal,
+                    expired=time.monotonic() >= deadline,
+                    baseline_ok=baseline_ok,
+                    capture_ok=capture_ok,
+                )
                 row = dict(
                     name=case.name,
                     feature=case.feature,
@@ -242,11 +262,10 @@ def execute(profile, args):
                             )
                     row["duration_s"] = round(time.monotonic() - start, 3)
                     write(output, results, metadata)
-                if case.operation == "live" and row["status"] != "passed":
-                    # A failed/partial capture must never become a valid dependency.
-                    capture = output / "unavailable-capture"
-                if case.operation == "live" and row["status"] == "passed":
-                    baseline_ok = True
+                if case.operation == "live":
+                    baseline_ok = row["status"] == "passed"
+                    # A failed or partial capture must never become a dependency.
+                    capture_ok = baseline_ok and capture.exists()
                 print(f"{row['status'].upper():7} {case.name}: {row['reason']}", flush=True)
         except (Exception, KeyboardInterrupt) as error:
             results.append(
