@@ -143,10 +143,9 @@ def observe(
             probe.until(
                 lambda: flag(probe.diag, "ptp_locked") is True, profile.limits["recovery_s"]
             )
-        # Exclude discovery/warmup from throughput and RSS-growth measurement.
+        # Exclude discovery and warmup from throughput and RSS-growth measurement.
         probe.reset_measurement()
-        probe.rss_first = None
-        probe.rss_samples.clear()
+        probe.reset_rss()
         probe.spin(duration or profile.limits["observe_s"])
         probe.assert_stream()
         if probe.params.get("time_sync") == "PTP" and flag(probe.diag, "ptp_locked") is not True:

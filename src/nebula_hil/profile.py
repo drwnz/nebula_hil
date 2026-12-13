@@ -39,9 +39,9 @@ def validate_setting(name, value):
 
 
 def positive(value, name):
-    if isinstance(value, bool) or not isinstance(value, (float, int)):
-        raise ValueError(f"{name} must be a finite positive number")
-    if not math.isfinite(value) or value <= 0:
+    # bool is an int subclass, so it must be rejected before the numeric checks.
+    numeric = isinstance(value, (float, int)) and not isinstance(value, bool)
+    if not numeric or not math.isfinite(value) or value <= 0:
         raise ValueError(f"{name} must be a finite positive number")
     return value
 

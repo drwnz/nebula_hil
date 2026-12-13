@@ -404,6 +404,11 @@ class RosProbe:
         self.effect.clear()
         self.max_skew_s = 0.0
 
+    def reset_rss(self):
+        """Begin RSS growth measurement again, so warmup is outside the budget."""
+        self.rss_first = None
+        self.rss_samples.clear()
+
     def metrics(self):
         return dict(
             counts=self.counts,

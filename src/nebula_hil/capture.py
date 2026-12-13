@@ -16,10 +16,10 @@ class Capture:
         self.full = False
 
     def add(self, data):
+        if self.full:
+            return
         if len(data) > MAX_RECORD or self.size + len(data) + 4 > self.limit:
             self.full = True
-            return
-        if self.full:
             return
         self.file.write(struct.pack("!I", len(data)))
         self.file.write(data)

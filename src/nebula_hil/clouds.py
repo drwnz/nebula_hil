@@ -69,10 +69,11 @@ def check_points(cloud, data, endian, fields, layout, ranges):
         if unknown:
             raise AssertionError(f"Return types outside the published enum: {sorted(unknown)}")
 
-    for name, index in (("channel", "channels"), ("ring", "channels")):
-        column_values = values(name)
-        if column_values is not None and ranges.get(index) is not None:
-            bound(name, column_values, 0, ranges[index] - 1)
+    # channel and ring publish the same beam index under two field names.
+    for name in ("channel", "ring"):
+        indices = values(name)
+        if indices is not None and ranges.get("channels") is not None:
+            bound(name, indices, 0, ranges["channels"] - 1)
 
     distance = values("distance")
     if distance is not None:
