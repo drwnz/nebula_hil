@@ -1,0 +1,107 @@
+# Simulator profile for FalconK, generated for use with simulator/seyond_sim.py.
+# Not a lab profile: addresses are loopback and no real device is involved. See
+# simulator/README.md for the matching simulator command line.
+model: FalconK
+expected_serial: SIM0123456789
+nebula_source: /home/drwnz/nebula_dev/nebula_seyond_stack
+python: /usr/bin/python3
+ros_domain_id: 77
+# Accept the zero-copy build as well by pointing this at an Agnocast-enabled install.
+enable_agnocast: false
+parameters:
+  sensor_model: FalconK
+  sensor_ip: 127.0.0.1
+  host_ip: 127.0.0.1
+  netmask: 255.255.255.0
+  gateway: 0.0.0.0
+  udp_port: 8010
+  udp_message_port: 8010
+  udp_status_port: 8010
+  launch_hw: true
+  setup_sensor: false
+  use_sensor_time: false
+  frame_id: seyond_hil
+  return_mode: Single
+  reflectance_mode: Reflectivity
+  time_sync: Host
+  frame_rate: 0.0
+  horizontal_roi: 10000.0
+  vertical_roi: 10000.0
+  # FalconK decodes from compiled-in tables; no file is needed.
+  calibration_file: ""
+# Alternative receive paths. Each needs the sensor already sending that way:
+# multicast requires the LiDAR's PCS_ENV UDP_IP set to the multicast group, which
+# this framework deliberately cannot change. Omit a value to report it as blocked.
+receive: {}
+#   multicast_ip: 239.192.0.10
+#   udp_source_port: 8010
+# Per-point field envelope. Every point is checked against it, so a misaligned
+# or mis-scaled field fails the case instead of reaching a consumer. Omit a bound
+# and the report says it went unchecked; it is never assumed to be satisfied.
+ranges:
+  # Falcon Kinetic datasheet: maximum detection range 500 m (250 m at 10%).
+  max_distance_m: 500.0
+  # The published channel is the block's scan_id, a 9-bit wire field.
+  channels: 512
+  # Points carry a scan-relative timestamp; one frame at 10 FPS, with margin.
+  max_point_time_s: 0.2
+# What this bench can physically demonstrate. Every setting is always checked for
+# acceptance; these say which functional checks the scene can also prove. Leave a
+# flag false and the measurement is recorded as unproven instead of asserted, so a
+# pass never claims the bench showed something it could not.
+bench:
+  # A target that reliably returns a second echo, so Dual and StrongestFurthest
+  # can be told apart from Single by the return types in the cloud.
+  multi_return: true
+  # Surfaces of visibly different reflectivity, so a constant intensity is a fault.
+  varied_reflectance: true
+  # A scene uniform enough that moving the ROI moves the point density with it.
+  roi_steering: false
+  # The sensor's time source is traceable to this host, so sensor-stamped clouds
+  # can be compared against the host clock. Leave false for a free-running
+  # grandmaster or a GPS source this host does not share.
+  host_traceable_clock: true
+limits:
+  observe_s: 10
+  discovery_s: 20
+  recovery_s: 60
+  reboot_s: 120
+  fault_s: 5
+  soak_s: 600
+  min_clouds: 3
+  min_rate_hz: 1
+  max_gap_s: 3
+  max_rss_mb: 1024
+  max_rss_growth_mb: 128
+  max_sequence_gaps: 0
+  # Functional budgets. frame_rate_tolerance is a fraction of the requested rate.
+  frame_rate_tolerance: 0.2
+  roi_tolerance_deg: 5.0
+  max_clock_skew_s: 1.0
+  capture_mb: 64
+  command_s: 120
+  restart_cycles: 5
+  late_subscriber_s: 3
+# Values below are approved against the published FalconK documentation, NOT against
+# your unit's firmware. Confirm each by readback; remove what your firmware rejects
+# and say why in notes. Values you omit are reported as blocked, never as passing.
+matrix:
+  return_mode: [Single, Dual, StrongestFurthest]
+  reflectance_mode: ["None", Intensity, Reflectivity]
+  # Falcon Kinetic datasheet: frame rate 10 FPS.
+  frame_rate: [10.0]
+  # 0.0 keeps the ROI centred. FOV 120 deg (H). Approve any offset against the device.
+  horizontal_roi: [0.0]
+  vertical_roi: [0.0]
+  # Falcon Kinetic datasheet: NTP, PTP and gPTP.
+  # PTP and NTP need a time source the simulator cannot provide, so they are
+  # left out of the matrix and reported blocked, never failed.
+  time_sync: [Host]
+# Hooks must be idempotent absolute argv lists. No shell expansion is performed.
+# Example shape ONLY; provide your lab's actual managed switch/PDU/PTP helpers:
+# faults:
+#   link:
+#     down: [/absolute/path/to/lab-switch, disable-sensor-port]
+#     up: [/absolute/path/to/lab-switch, enable-sensor-port]
+faults: {}
+notes: Simulated FalconK on loopback via simulator/seyond_sim.py. No hardware; ROI steering and PTP are out of scope for this bench.
