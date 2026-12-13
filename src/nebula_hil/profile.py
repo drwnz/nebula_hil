@@ -22,7 +22,7 @@ SETTINGS = {
 #: failing part-way through a run.
 MODEL_LIMITS = {
     "FalconK": {
-        "frame_rate": (5.0, 20.0),
+        "frame_rate": (10.0, 10.0),
         "return_mode": {"Single", "Dual", "StrongestFurthest"},
         "time_sync": {"Host", "PTP", "NTP"},
         "roi": (20.0, 6.0),

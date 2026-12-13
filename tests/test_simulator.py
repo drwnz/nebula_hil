@@ -223,9 +223,13 @@ def test_tcp_configuration_and_streaming_dispatch():
         ("get_model", "model: k"),
         ("get_sn", sensor.args.serial),
         ("set_network 127.0.0.1", "OK"),
-        ("save_config", "OK"),
     ]:
         assert handler.dispatch(command, sensor) == expected
+    # save_config and save_network are in no SDK source and in no manual, so
+    # they are unknown here too: a driver that sends either sees the error it
+    # would see on the device, instead of a simulator agreeing it worked.
+    assert handler.dispatch("save_config", sensor).startswith("error:")
+    assert sensor.get("save_network") is None
     assert handler.dispatch("set_i_config motor galvo_framerate 20", sensor) == "OK"
     assert sensor.frame_rate == 20
     assert handler.dispatch("get_frame_rate", sensor) == "20"
@@ -241,26 +245,29 @@ def test_tcp_configuration_and_streaming_dispatch():
 
 
 @pytest.mark.parametrize(
-    "model,letter,rate_key,other_key",
+    "model,letter",
     [
-        ("FalconK", "k", "motor galvo_framerate", "spad frame_rate"),
-        ("RobinW", "w", "motor galvo_framerate", "spad frame_rate"),
-        ("HummingbirdD1", "h", "spad frame_rate", "motor galvo_framerate"),
+        ("FalconK", "k"),
+        ("RobinW", "w"),
+        # The SDK names no letter for these two, so neither gets one here.
+        ("RobinE1X", "?"),
+        ("HummingbirdD1", "?"),
     ],
 )
-def test_each_model_keeps_its_rate_where_the_sdk_reads_it(model, letter, rate_key, other_key):
-    """A write to the wrong config section is accepted and then has no effect.
+def test_every_model_keeps_its_rate_where_the_sdk_reads_it(model, letter):
+    """One config key holds every model's rate, and no other key is a rate.
 
-    That is how the device behaves, and it is the only way a driver that writes
-    the wrong section can be caught here rather than on hardware.
+    A write to any other section is accepted and then has no effect, which is
+    how the device behaves and the only way a driver that writes the wrong key
+    is caught here rather than on hardware.
     """
     sensor = state(model)
     handler = object.__new__(sim.ControlTcpHandler)
     assert handler.dispatch("get_model", sensor) == f"model: {letter}"
-    assert handler.dispatch(f"set_i_config {rate_key} 15", sensor) == "OK"
+    assert handler.dispatch("set_i_config motor galvo_framerate 15", sensor) == "OK"
     assert sensor.frame_rate == 15
     assert handler.dispatch("get_frame_rate", sensor) == "15"
-    assert handler.dispatch(f"set_i_config {other_key} 20", sensor) == "OK"
+    assert handler.dispatch("set_i_config spad frame_rate 20", sensor) == "OK"
     assert sensor.frame_rate == 15
 
 

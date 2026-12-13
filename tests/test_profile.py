@@ -40,12 +40,15 @@ def test_templates_match_documented_capabilities(model):
     "model,setting,value,refused",
     [
         # A rate one model publishes is refused on a model that does not.
-        ("FalconK", "frame_rate", 15.0, False),
         ("RobinW", "frame_rate", 15.0, False),
+        ("FalconK", "frame_rate", 15.0, True),
         ("RobinE1X", "frame_rate", 15.0, True),
         ("HummingbirdD1", "frame_rate", 15.0, True),
         ("RobinW", "frame_rate", 5.0, True),
-        ("FalconK", "frame_rate", 5.0, False),
+        # 5 and 20 Hz are lidar_util's clamp, not Falcon Kinetic's datasheet.
+        ("FalconK", "frame_rate", 5.0, True),
+        ("FalconK", "frame_rate", 20.0, True),
+        ("FalconK", "frame_rate", 10.0, False),
         # Hummingbird D1 reports a single echo only.
         ("HummingbirdD1", "return_mode", "Dual", True),
         ("RobinW", "return_mode", "Dual", False),

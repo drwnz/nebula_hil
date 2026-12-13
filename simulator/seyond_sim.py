@@ -60,10 +60,10 @@ MODELS = {
         "compact_scan_ids": 24,
         # E1X gates on the larger E2X table, so that is what must be served.
         "anglehv": {"sets": 24, "packet_type": sp.ANGLEHV_TYPE_ROBINE2X},
-        # The SDK names k/K/f, w and l, but not Robin E1X Plus; "e" is this
-        # simulator's placeholder, and the CLI treats it as unidentified, which
-        # is what it would do against the real part today.
-        "letter": "e",
+        # The SDK names no letter for Robin E1X Plus. "?" stands in, so tooling
+        # meets an unrecognised letter here exactly as it would on the real
+        # part, instead of one this simulator made up and then rewarded.
+        "letter": "?",
     },
     "HummingbirdD1": {
         "falcon": False,
@@ -78,9 +78,16 @@ MODELS = {
             "packet_type": sp.ANGLEHV_TYPE_HUMMINGBIRD,
             "hummingbird": True,
         },
-        "letter": "h",
+        # The SDK names no letter for Hummingbird D1 either; see RobinE1X.
+        "letter": "?",
     },
 }
+
+#: Where every model keeps its frame rate. lidar_util writes
+#: "set_i_config motor galvo_framerate" whatever is on the other end, and
+#: LidarCommunication::get_frame_rate reads galvo_framerate out of the running
+#: mode's section, "motor" in WORK_NORMAL. No SDK source names another key.
+RATE_KEY = "motor galvo_framerate"
 
 COMPACT_SIZES = (sp.SIZEOF_CO_BLOCK, sp.SIZEOF_CO_BLOCK_DUAL)
 
@@ -146,11 +153,10 @@ class State:
             "v_angle_offset": "0.0",
             # index 3 is the destination IP the driver parses out
             "udp_ports_ip": f"8010,8010,8010,{args.host_ip}",
-            "save_network": "1",
         }
         self._anglehv = None
         rate = getattr(args, "rate", 0.0) or 10.0
-        self.i_config = {"time time_stamping": "0", self.rate_key: str(rate)}
+        self.i_config = {"time time_stamping": "0", RATE_KEY: str(rate)}
 
     def anglehv_table(self):
         """The calibration blob this model's sensor would serve, built once."""
@@ -185,19 +191,9 @@ class State:
         return RETURN_MODE_TO_MRM.get(self.get("return_mode") or "1", 1)
 
     @property
-    def rate_key(self):
-        """The config entry this model keeps its frame rate in, as the SDK reads it.
-
-        HummingbirdD1 uses the spad section and the rest the galvo section, so a
-        write to the other one is accepted here and then has no effect, exactly
-        as it would on the device.
-        """
-        return "spad frame_rate" if self.model == "HummingbirdD1" else "motor galvo_framerate"
-
-    @property
     def frame_rate(self):
         try:
-            return max(0.5, float(self.i_config[self.rate_key]))
+            return max(0.5, float(self.i_config[RATE_KEY]))
         except (KeyError, TypeError, ValueError):
             return 10.0
 
@@ -435,10 +431,8 @@ class ControlTcpHandler(socketserver.StreamRequestHandler):
                 ]
             )
         if head[0] == "get_frame_rate":
-            return st.i_config.get(st.rate_key, "10.0")
+            return st.i_config.get(RATE_KEY, "10.0")
         if head[0] == "set_network":
-            return "OK"
-        if head[0] == "save_config":
             return "OK"
         if head[0] == "set_i_config" and len(head) >= 4:
             st.i_config[" ".join(head[1:3])] = head[3]

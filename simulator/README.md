@@ -65,16 +65,21 @@ driver looks broken when it is not, or is wrong without anything noticing:
   `raw_command()` in the CLI tries HTTP on 8010 first and treats an empty body as
   a failure, so a silent HTTP reply would send it back to a silent TCP port.
 - `get_model` answers with one letter, prefixed, as `lidar_communication.cpp`
-  parses it (`"model: %c"`): `k` for FalconK, `w` for RobinW and `h` for
-  HummingbirdD1. The vendor SDK does not publish a letter for Robin E1X Plus, so
-  `e` is this simulator's placeholder; tooling treats it as unidentified, which
-  is what it would do against the real part.
-- Each model keeps its frame rate in the config section the SDK reads it from:
-  `motor galvo_framerate` for the Falcons and Robins, `spad frame_rate` for
-  HummingbirdD1. A write to the other section is accepted and then has no
-  effect, so a driver that writes the wrong one is caught here instead of on
-  hardware. `get_frame_rate` answers from whichever section that model uses;
-  the SDK itself only asks the Robins that way.
+  parses it (`"model: %c"`): `k` for FalconK and `w` for RobinW. Those are the
+  only letters the vendor SDK names; it gives none for Robin E1X Plus or
+  Hummingbird D1, so both answer `?` here. Tooling meets an unrecognised letter
+  exactly as it would on the real part, instead of one this simulator made up
+  and then rewarded. Name those two with the CLI's `--sensor-model`.
+- Every model keeps its frame rate in `motor galvo_framerate`, the one key the
+  SDK uses: `lidar_util` writes it whatever is on the other end, and
+  `get_frame_rate` reads `galvo_framerate` out of the running mode's section.
+  A write to any other section is accepted and then has no effect, so a driver
+  that writes the wrong key is caught here instead of on hardware. The TCP
+  `get_frame_rate` command answers for every model; the SDK itself only asks
+  the Robins that way.
+- `save_config` and `save_network` are rejected. Neither appears in any SDK
+  source or any manual, so a driver that sends one meets the error it would
+  meet on the device rather than a simulator agreeing that it worked.
 
 ## Running it
 
