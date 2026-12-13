@@ -192,7 +192,9 @@ def test_functional_budgets_have_defaults_and_stay_positive(make_profile, profil
 
 def test_every_template_declares_its_bench_capabilities():
     """Operators must answer the scene questions explicitly, not inherit a guess."""
-    for path in sorted(Path("profiles").glob("*.example.yaml")):
+    paths = sorted((Path(__file__).resolve().parents[1] / "profiles").glob("*.example.yaml"))
+    assert len(paths) == 4
+    for path in paths:
         text = path.read_text()
         for name in ("multi_return", "varied_reflectance", "roi_steering", "host_traceable_clock"):
             assert f"  {name}: " in text, f"{path} does not mention bench.{name}"
@@ -210,7 +212,9 @@ def test_declared_point_envelope_survives_loading(make_profile, profile_data):
 
 
 def test_every_template_declares_a_published_maximum_range():
-    for path in sorted(Path("profiles").glob("*.example.yaml")):
+    paths = sorted((Path(__file__).resolve().parents[1] / "profiles").glob("*.example.yaml"))
+    assert len(paths) == 4
+    for path in paths:
         profile = Profile.load(path)
         assert profile.ranges.get("max_distance_m"), f"{path} declares no max_distance_m"
         assert profile.ranges.get("max_point_time_s"), f"{path} declares no max_point_time_s"
@@ -220,6 +224,18 @@ def test_template_ranges_differ_per_model():
     """One model's published envelope must never be copied onto another."""
     distances = {
         path.stem: Profile.load(path).ranges["max_distance_m"]
-        for path in sorted(Path("profiles").glob("*.example.yaml"))
+        for path in sorted(
+            (Path(__file__).resolve().parents[1] / "profiles").glob("*.example.yaml")
+        )
     }
+    assert len(distances) == 4
     assert len(set(distances.values())) == len(distances), distances
+
+
+@pytest.mark.parametrize("model", ["FalconK", "RobinW", "RobinE1X", "HummingbirdD1"])
+def test_simulator_profiles_validate(model):
+    root = Path(__file__).resolve().parents[1]
+    profile = Profile.load(root / "profiles" / f"Simulator.{model}.yaml")
+    assert profile.data["model"] == model
+    assert profile.parameters["sensor_ip"] == "127.0.0.1"
+    assert profile.parameters["setup_sensor"] is False

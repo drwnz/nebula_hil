@@ -77,7 +77,7 @@ A readback says the sensor agreed to a request; it does not say the sensor obeye
 Every live case therefore also measures the published cloud and compares it with
 the settings in force. The return types are checked against what the decoder can
 emit in the accepted mode, the cloud rate against the requested frame rate, the
-intensity field against the reflectance mode, the point density against the ROI,
+intensity variation on a declared contrast target, the point density against the ROI,
 and - with `use_sensor_time` - the cloud stamps against this host's clock. A
 sensor that accepts `Single` and streams second returns fails; so does one that
 accepts 20 FPS and sends 10.
@@ -95,9 +95,11 @@ your bench can demonstrate under `bench:`:
 Every flag defaults to false, which records the measurement as **unproven** with
 the reason, rather than asserting it. `report.json` carries a `functional_coverage`
 rollup of what the run proved and what it only saw accepted, so a green report
-never implies a scene demonstrated something it could not. The `None` reflectance
-mode has no documented observable signature, so its intensity range is always
-recorded and never asserted; compare it against the other two modes by hand.
+never implies a scene demonstrated something it could not. Intensity variation
+does not distinguish `Intensity` from `Reflectivity`: both can produce the same
+cloud. The report proves only `intensity_variation`, leaves `reflectance_mode`
+unproven, and requires calibrated target comparisons for mode acceptance. `None`
+has no documented observable signature; its measured range is never asserted.
 
 `time_sync` cases run with `use_sensor_time` switched on, because host-stamped
 clouds would make every sync mode look identical. `PTP` additionally requires an
@@ -190,16 +192,24 @@ python3 -m nebula_hil run --profile profiles/local-robinw.yaml --execute \
 `recovery.stream_restart` and `recovery.reboot` drive the sensor's own control plane
 with the real CLI, so they need no managed switch, PDU or grandmaster: an ordinary
 bench still gets fault coverage. Both snapshot the measurement configuration first
-and fail if a reboot or a stop/start silently loses it. `--reboot` reports its own
-failures without exiting nonzero, so the oracle is observed packet silence followed
-by observed recovery within `reboot_s`, never the CLI's exit status. A sensor that
+and fail if a reboot or a stop/start silently loses it. CLI failures exit nonzero,
+but success also requires observed silence followed by observed recovery within
+`reboot_s`, not just the CLI's exit status. A sensor that
 does not resume streaming by itself after a reboot is a reported failure, not a
 framework error.
+
+`recovery.driver` calls the live node's `~/recover` service, checks that the same
+ROS process survives, and requires resumed clouds on all three topics. This case
+uses passive reception and makes no sensor control requests; it still requires
+`--allow-disruption` because the receive socket/decoder are replaced.
 
 Before each configuration mutation, the runner rechecks serial and snapshots the
 affected settings. Missing readback prevents mutation. ROI restores both axes.
 Settings are restored/read back and ROS streaming is rechecked even on test failure.
 A restore failure stops subsequent admitted tests and flags operator recovery.
+If an internal stream-stop/reboot worker is killed or fails, the parent rechecks
+sensor identity, attempts streaming restart, and verifies recovery independently
+of settings restoration. Failed emergency recovery blocks subsequent mutations.
 The active ROS setup test only permits the **exact existing network settings**;
 it never tests changing IP/mask/gateway/destination. Active setup reissues network
 commands even when values are identical, so use a bench device, not a production
@@ -273,8 +283,18 @@ ROS_DOMAIN_ID=74 python3 tests/ros_smoke.py \
 ```
 
 That command only sends synthetic UDP to loopback, runs topic replay for all four
-models, and exercises the shipped ROS launch route. It is not a physical-device
+models, exercises the shipped ROS launch route and production worker observer,
+checks same-process ROS recovery, and decodes all simulator layouts/return modes
+with the real C++ Python binding. It is not a physical-device
 acceptance result. No hardware tests are collected by ordinary pytest.
+
+`.github/workflows/tests.yml` runs unit/simulator contracts on Python 3.10 and 3.12
+and builds Nebula Humble for the loopback ROS smoke on every pull request. Set the
+repository variable `NEBULA_TEST_REF` to a reachable `tier4/nebula` commit or branch
+containing the Seyond stack; its initial default is `feat/seyond-python`. Until
+that branch is published the ROS job cannot pass. Pin an accepted commit for
+reproducibility and update the variable when the driver API changes. No job arms
+physical hardware or invokes lab fault hooks.
 
 See [local validation results](docs/validation.md) for measured coverage, synthetic
 ROS/Python results, and the physical acceptance checks that remain outstanding.

@@ -175,6 +175,7 @@ def execute(profile, args):
                 original = None
                 expected_config = {}
                 fault_started = False
+                stream_started = False
                 start = time.monotonic()
                 try:
                     if case.control:
@@ -196,6 +197,7 @@ def execute(profile, args):
                     )
                     timeout += profile.limits["recovery_s"] * 3
                     fault_started = bool(case.fault)
+                    stream_started = case.operation in ("stream_control", "reboot")
                     row["metrics"] = invoke(
                         profile,
                         directory,
@@ -211,29 +213,33 @@ def execute(profile, args):
                     if isinstance(error, KeyboardInterrupt):
                         fatal = "Operator interrupted the run"
                 finally:
-                    try:
-                        if fault_started:
+                    cleanup = []
+                    if fault_started:
+                        cleanup.append(("recover_fault", dict(fault=case.fault)))
+                    if stream_started and row["status"] == "failed":
+                        cleanup.append(
+                            ("recover_stream", dict(expected_serial=args.confirm_serial))
+                        )
+                    if original:
+                        cleanup.append(("restore", dict(settings=original)))
+                    for operation, options in cleanup:
+                        try:
                             invoke(
                                 profile,
-                                directory / "recovery",
-                                "recover_fault",
-                                fault=case.fault,
+                                directory / operation,
+                                operation,
                                 expected_config=expected_config,
                                 timeout=profile.limits["command_s"] * 4,
+                                **options,
                             )
-                        if original:
-                            invoke(
-                                profile,
-                                directory / "restore",
-                                "restore",
-                                settings=original,
-                                timeout=profile.limits["command_s"] * 4,
+                        except BaseException as error:
+                            row.update(
+                                status="failed",
+                                reason=row["reason"] + f"; RESTORATION FAILED: {error}",
                             )
-                    except BaseException as error:
-                        row.update(
-                            status="failed", reason=row["reason"] + f"; RESTORATION FAILED: {error}"
-                        )
-                        fatal = "Restoration failed; operator recovery required before continuing"
+                            fatal = (
+                                "Restoration failed; operator recovery required before continuing"
+                            )
                     row["duration_s"] = round(time.monotonic() - start, 3)
                     write(output, results, metadata)
                 if case.operation == "live" and row["status"] != "passed":

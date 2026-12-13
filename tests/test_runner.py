@@ -176,6 +176,35 @@ def test_parent_recovers_failed_fault_worker(make_profile, profile_data, tmp_pat
     assert calls[-1] == "recover_fault"
 
 
+@pytest.mark.parametrize("operation", ["stream_control", "reboot"])
+@pytest.mark.parametrize("recovered", [True, False])
+def test_parent_recovers_killed_internal_disruption(
+    make_profile, profile_data, tmp_path, monkeypatch, operation, recovered
+):
+    profile_data["expected_serial"] = "SERIAL"
+    calls = []
+
+    def invoke(profile, directory, action, **options):
+        calls.append(action)
+        if action == "snapshot":
+            return fake_snapshot(profile)
+        if action == operation:
+            raise RuntimeError("worker killed after stopping sensor")
+        if action == "recover_stream":
+            assert options["expected_serial"] == "SERIAL"
+            assert options["expected_config"]["return_mode"] == "Single"
+            if not recovered:
+                raise RuntimeError("stream did not resume")
+        return {}
+
+    monkeypatch.setattr(runner, "invoke", invoke)
+    monkeypatch.setattr(runner.subprocess, "check_output", lambda *args, **kwargs: "commit")
+    args = arguments(tmp_path, select=["ros.passive", "recovery.*", "config.return_mode.Single"])
+    assert runner.execute(make_profile(profile_data), args) == 1
+    assert "recover_stream" in calls
+    assert ("configure" in calls) == recovered
+
+
 def test_doctor_no_execute_flag(make_profile, tmp_path, monkeypatch, capsys):
     profile = make_profile()
     calls = []

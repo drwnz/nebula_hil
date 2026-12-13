@@ -121,7 +121,8 @@ def check_reflectance_mode(params, bench, effect, evidence):
         # nothing. Compare it with the Intensity and Reflectivity cases by hand.
         evidence.skip("reflectance_mode", f"None has no documented signature; {detail}")
     elif distinct > 1:
-        evidence.prove("reflectance_mode", f"{mode} varies across the scene: {detail}")
+        evidence.prove("intensity_variation", f"Published intensity varies: {detail}")
+        evidence.skip("reflectance_mode", f"Variation alone cannot distinguish modes; {detail}")
     elif bench["varied_reflectance"]:
         raise AssertionError(
             f"reflectance_mode {mode} accepted, but every point reports {low:.0f} "

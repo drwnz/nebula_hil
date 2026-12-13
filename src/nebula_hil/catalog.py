@@ -120,6 +120,12 @@ def cases(profile, combinations=False):
         # Recovery from the sensor's own control plane. Unlike fault.*, these need no
         # managed switch, PDU or grandmaster, so an ordinary bench still gets coverage.
         Case(
+            "recovery.driver",
+            "driver_recovery",
+            "Same-process receiver/decoder recovery and resumed publication on every output",
+            disruptive=True,
+        ),
+        Case(
             "recovery.stream_restart",
             "stream_control",
             "Streaming stop/start, outage reporting and configuration survival",

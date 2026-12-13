@@ -20,6 +20,33 @@ def test_timeout(tmp_path):
         run([sys.executable, "-c", "import time; time.sleep(60)"], tmp_path / "log", 0.1)
 
 
+def test_run_timeout_uses_group_shutdown(tmp_path, monkeypatch):
+    from nebula_hil import process
+
+    original = process.stop
+    calls = []
+
+    def stop(child, timeout=10, group=False):
+        calls.append(group)
+        try:
+            assert group, "The production timeout path must stop the process group"
+        finally:
+            original(child, timeout=0.2, group=True)
+
+    monkeypatch.setattr(process, "stop", stop)
+    with pytest.raises(subprocess.TimeoutExpired):
+        process.run(
+            [
+                sys.executable,
+                "-c",
+                "import signal,time;signal.signal(signal.SIGINT,signal.SIG_IGN);time.sleep(60)",
+            ],
+            tmp_path / "timeout.log",
+            0.3,
+        )
+    assert calls == [True]
+
+
 def test_lock(monkeypatch, tmp_path):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     with sensor_lock("test"):

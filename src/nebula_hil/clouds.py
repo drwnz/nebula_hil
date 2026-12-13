@@ -95,6 +95,11 @@ def check_points(cloud, data, endian, fields, layout, ranges):
     point_time = values("time_stamp")
     if point_time is None:
         return
+    expected_type = 8 if layout == "extended" else 6
+    if fields["time_stamp"].datatype != expected_type or fields["time_stamp"].count != 1:
+        raise AssertionError("Point timestamp has the wrong scalar type for its layout")
+    if not np.isfinite(point_time).all():
+        raise AssertionError("Nonfinite point timestamp")
     if layout == "extended":
         # The converter republishes the scan-relative offset as absolute seconds.
         offsets = point_time - stamp

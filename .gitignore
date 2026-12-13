@@ -6,4 +6,5 @@ __pycache__/
 htmlcov/
 .venv/
 artifacts/
+simulator/generated/
 profiles/local*.yaml

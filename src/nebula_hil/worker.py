@@ -337,6 +337,21 @@ def execute(profile, directory, request):
             child.mkdir()
             results.append(observe(profile, child))
         return {"cycles": results}
+    if operation == "driver_recovery":
+        from .ros_probe import RosProbe
+
+        with RosProbe(profile, directory) as probe:
+            probe.until(
+                lambda: all(
+                    probe.counts.get(t, 0) > 0
+                    for t in ("seyond_points", "aw_points", "aw_points_ex")
+                ),
+                profile.limits["discovery_s"],
+            )
+            recovery = probe.recover()
+            probe.spin(profile.limits["observe_s"])
+            probe.assert_stream()
+            return probe.metrics() | {"recovery": recovery, "effects": probe.assert_effects()}
     if operation == "fault":
         return fault(profile, directory, request["fault"])
     if operation == "stream_control":
@@ -350,8 +365,7 @@ def execute(profile, directory, request):
             verify_config=True,
         )
     if operation == "reboot":
-        # --reboot reports its own failures without exiting nonzero, so observed
-        # silence followed by observed recovery is the only trustworthy oracle.
+        # A successful control reply alone does not prove the sensor restarted.
         return disruption(
             profile,
             directory,
@@ -361,9 +375,17 @@ def execute(profile, directory, request):
             recovery=profile.limits["reboot_s"],
             verify_config=True,
         )
-    if operation == "recover_fault":
-        command = profile.data["faults"][request["fault"]]["up"]
-        run(command, Path(directory) / "emergency-up.log", profile.limits["command_s"])
+    if operation in ("recover_fault", "recover_stream"):
+        if operation == "recover_fault":
+            command = profile.data["faults"][request["fault"]]["up"]
+            run(command, Path(directory) / "emergency-up.log", profile.limits["command_s"])
+        else:
+            identity = snapshot(profile)
+            if identity["device"].get("serial_number") != request["expected_serial"]:
+                raise RuntimeError(
+                    "Sensor identity unavailable or changed before emergency restart"
+                )
+            cli(profile, directory, ["--start"])
         recovery = Profile(
             profile.path,
             profile.data

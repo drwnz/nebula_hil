@@ -256,6 +256,31 @@ class RosProbe:
                 raise AssertionError("ROS acceptance deadline exceeded")
             self.spin(min(0.1, deadline - time.monotonic()))
 
+    def recover(self):
+        """Exercise the same-process receiver recovery, never a physical reboot."""
+        from std_srvs.srv import Trigger
+
+        client = self.node.create_client(Trigger, self.namespace + "/seyond_ros_wrapper/recover")
+        pid = self.process.pid
+        try:
+            self.until(client.service_is_ready, self.profile.limits["discovery_s"])
+            future = client.call_async(Trigger.Request())
+            self.until(future.done, self.profile.limits["recovery_s"])
+            response = future.result()
+            if not response.success:
+                raise AssertionError(f"Driver recovery failed: {response.message}")
+            if self.process.pid != pid or self.process.poll() is not None:
+                raise AssertionError("Driver recovery replaced or lost the ROS process")
+            # Only post-service clouds count as evidence that publication resumed.
+            self.reset_measurement()
+            self.until(
+                lambda: all(self.counts.get(topic, 0) > 0 for topic in TOPIC_LAYOUTS),
+                self.profile.limits["recovery_s"],
+            )
+            return {"pid": pid, "message": response.message}
+        finally:
+            self.node.destroy_client(client)
+
     def _rss(self):
         # ros2 run is a Python parent. Include its executable descendants, not only the CLI.
         if self.rss_samples and time.monotonic() - self.rss_samples[-1][0] < 1:

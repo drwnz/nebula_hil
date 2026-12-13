@@ -533,14 +533,18 @@ def emitter(st, stop_event):
     frame_index = 0
     next_due = time.monotonic()
     stall_at = st.args.stall_after
+    stall_end = None
     while not stop_event.is_set():
         period = 1.0 / st.frame_rate
-        next_due += period
         if stall_at and frame_index >= stall_at:
-            if time.monotonic() - (next_due) > st.args.stall_s:
-                stall_at = None
-            time.sleep(0.05)
-            continue
+            if stall_end is None:
+                stall_end = time.monotonic() + st.args.stall_s
+            if time.monotonic() < stall_end:
+                stop_event.wait(min(0.05, stall_end - time.monotonic()))
+                continue
+            stall_at = None
+            next_due = time.monotonic()
+        next_due += period
         if st.streaming:
             index = frame_index
             if "duplicate-frames" in st.faults:

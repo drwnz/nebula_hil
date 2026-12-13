@@ -115,6 +115,32 @@ def test_fault_up_runs_if_down_fails(make_profile, profile_data, tmp_path, monke
     assert calls == [["/bin/false"], ["/bin/true"]]
 
 
+@pytest.mark.parametrize("serial", ["SERIAL", "WRONG", None])
+def test_emergency_stream_recovery_checks_identity_before_writing(
+    make_profile, tmp_path, monkeypatch, serial
+):
+    writes = []
+    monkeypatch.setattr(
+        worker,
+        "snapshot",
+        lambda p: {"device": {"serial_number": serial}, "config": {"return_mode": "Single"}},
+    )
+    monkeypatch.setattr(worker, "cli", lambda p, d, args: writes.append(args))
+    monkeypatch.setattr(worker, "observe", lambda *args, **kwargs: {"healthy": True})
+    request = dict(
+        operation="recover_stream",
+        expected_serial="SERIAL",
+        expected_config={"return_mode": "Single"},
+    )
+    if serial == "SERIAL":
+        assert worker.execute(make_profile(), tmp_path, request)["recovery_attempted"]
+        assert writes == [["--start"]]
+    else:
+        with pytest.raises(RuntimeError, match="identity"):
+            worker.execute(make_profile(), tmp_path, request)
+        assert writes == []
+
+
 def test_emergency_recovery_checks_readback(make_profile, profile_data, tmp_path, monkeypatch):
     profile_data["faults"] = {"link": {"down": ["/bin/true"], "up": ["/bin/true"]}}
     monkeypatch.setattr(worker, "run", lambda *a, **k: None)

@@ -5,7 +5,9 @@ These are framework and synthetic-interface results, not physical sensor results
 
 ## Results
 
-- 227 hardware-free unit tests pass.
+- 300 hardware-free unit tests pass on Python 3.10 and 3.12. The same 300 tests
+  also pass when invoked from `/tmp`; profile discovery is anchored to test files
+  and all four lab templates and all four simulator profiles are validated.
 - Ruff lint/format, local pre-commit hooks, and staged whitespace checks pass.
 - `doctor` passes using `/usr/bin/python3`, the real Seyond configuration CLI's
   help/import path, and installed `nebula_py` bindings, without contacting hardware
@@ -42,9 +44,17 @@ These are framework and synthetic-interface results, not physical sensor results
   assumed. Each topic is now validated under its own contract; the previous code
   stripped `azimuth` and `elevation` from the `aw` topics before validating, which
   silently skipped every angle check on them.
-- The combined executed-line union of unit tests and explicit ROS smoke covers
-  1137/1290 framework statements (88%) at this snapshot. This is Python framework
-  line coverage, not native C++ coverage or exhaustive physical-feature coverage.
+- Independent record-size, production group-shutdown, simulator CRC/bit-packing,
+  persistent HTTP control, calibration-envelope and temporary-stall checks now run
+  in the unit suite. The wire builder has 100% statement coverage; the simulator
+  server/emitter module has 69%, including all six layouts and three return modes.
+- The smoke additionally runs the production worker observer with live loopback
+  UDP and packet recording, and calls same-process receiver recovery, requiring
+  the original process and resumed clouds on all three topics.
+- The combined executed-line union of units and ROS smoke covers 1614/1875
+  statements (86%) **including the simulator**. `ros_probe.py` is 92% and
+  `worker.py` 71%. The hardware-free suite alone is 76% with that same scope.
+  These are Python line measurements, not native C++ or physical-feature coverage.
 
 The ROS environment emitted rcutils error-state/type-support/parser warnings during
 the synthetic run despite all assertions passing. They were not suppressed. Retain
@@ -61,13 +71,15 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -p pytest_cov \
 pre-commit run --all-files
 ```
 
-The union figure combines both runs under one interpreter, because the smoke test
+The PR-triggered workflow runs both the units and this smoke unattended; its
+`NEBULA_TEST_REF` must resolve to the published compatible driver stack. The union
+figure combines both runs under one interpreter, because the smoke test
 must use the ROS-compatible Python:
 
 ```bash
 export COVERAGE_FILE=/tmp/nebula-hil-union PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
-/usr/bin/python3 -m coverage run -p --source=nebula_hil -m pytest -q
-/usr/bin/python3 -m coverage run -p --source=nebula_hil tests/ros_smoke.py \
+/usr/bin/python3 -m coverage run -p --source=nebula_hil,simulator -m pytest -q
+/usr/bin/python3 -m coverage run -p --source=nebula_hil,simulator tests/ros_smoke.py \
   --fixtures-dir <nebula_py build directory>
 /usr/bin/python3 -m coverage combine && /usr/bin/python3 -m coverage report
 ```
@@ -94,4 +106,6 @@ framework control flow, not that a real device will recover from a given fault.
 Before publishing this as a general-purpose test project, validate the armed
 campaign on at least one isolated physical device, then each additional model and
 firmware combination, including the independent acceptance oracles in the bench
-checklist. The Nebula feature/PR branches remain untouched.
+checklist. The driver recovery service and its regression tests are committed in
+the companion Seyond stack; these results do not establish hosted CI
+or physical-device acceptance.

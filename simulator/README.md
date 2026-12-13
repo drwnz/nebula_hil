@@ -18,11 +18,12 @@ asserts every struct size against that header's `static_assert` values, so a
 layout drift on either side fails loudly instead of producing packets the
 decoder quietly drops.
 
-The builder was cross-checked once against the real structs: a packet built here
-was parsed by the C++ header and round-tripped every field — including the signed
-11-bit angle differences, the 9-bit `scan_id` and the 17-bit radius — and
-`seyond_packet_is_valid()` accepted its CRC-32C. A simulator that is merely
-*plausible* proves nothing; this one is byte-identical to what the decoder reads.
+`tests/test_simulator.py` pins CRC-32C against independent standard and captured
+known answers, bit packing against native wire goldens, and all six layouts across
+three return modes. The PR-triggered ROS smoke also decodes those 18 combinations
+through the real native Python binding, checking point counts and finite geometry.
+These checks validate synthetic protocol compatibility, not physical sensor
+calibration or firmware behavior.
 
 ## Coverage
 
@@ -65,14 +66,14 @@ looks broken when it is not:
 Start the simulator, then point the driver or the framework at loopback:
 
 ```bash
-python3 simulator/seyond_sim.py --model RobinW --layout compact --require-start
+python3 simulator/seyond_sim.py --model RobinW --layout compact
 python3 -m nebula_hil run --profile profiles/Simulator.RobinW.yaml --execute
 ```
 
 There is one profile per model — `profiles/Simulator.<Model>.yaml` — each on its
 own `ros_domain_id` so runs do not collide. They differ from the lab examples in
-four honest ways: loopback addresses and a `SIM…` serial; `setup_sensor: true`,
-since there is a control plane to exercise; `channels` set to the bound the
+four honest ways: loopback addresses and a `SIM…` serial; passive `setup_sensor: false`
+for the baseline, with separate explicitly admitted control cases; `channels` set to the bound the
 decoder can structurally emit for that model; and `bench` flags that claim only
 what the simulator can actually demonstrate. `time_sync` is restricted to `Host`:
 PTP needs a grandmaster, so it is reported blocked rather than failed.

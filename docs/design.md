@@ -87,8 +87,9 @@ Each live case therefore measures the published cloud alongside the readback.
 `return_type` is compared against the set `classify_return()` can emit in the
 accepted wire mode, so a mode the sensor silently ignored shows up as a return
 type no other mode produces. The cloud rate is compared against the requested
-frame rate within a declared fraction. The intensity field is compared against
-the reflectance mode. The point-density centre is compared against the ROI. With
+frame rate within a declared fraction. Intensity variation is checked on a declared
+contrast target, but never treated as proof of which reflectance mode was applied.
+The point-density centre is compared against the ROI. With
 `use_sensor_time`, cloud stamps are compared against this host's clock, which is
 why `config.time_sync.*` cases turn sensor stamping on: host-stamped clouds carry
 no evidence of the sync mode at all.
@@ -100,13 +101,18 @@ was seen. The profile's `bench:` block resolves this explicitly: each flag the
 operator sets turns the matching comparison into an assertion, and each flag left
 false records the measurement as unproven, with the reason and the measured value,
 in the report's `functional_coverage` rollup. The default proves nothing it cannot
-see. `reflectance_mode: None` has no documented observable signature, so it is
-recorded and never asserted, whatever the bench declares.
+see. Neither intensity variation nor a readback distinguishes `Intensity` from
+`Reflectivity` without a calibrated physical target oracle; `reflectance_mode`
+remains unproven. `None` has no documented observable signature either.
 
-Recovery has two tiers. The sensor's own control plane can stop, start and reboot the
+Recovery includes same-process ROS receiver/decoder restart via `~/recover`, which
+must return success and resume all three outputs without replacing the process.
+Separately, the sensor's own control plane can stop, start and reboot the
 device, so stream and reboot recovery need no lab infrastructure and both assert that
 the measurement configuration survived. External link, power, PTP and control-plane
 faults need paired hooks because nothing in the protocol can cause them.
+After failed or killed stream/reboot workers the parent verifies identity and
+attempts an emergency start independently of measurement-setting restoration.
 
 PTP tests require real lock before injecting grandmaster loss, an observed unlock,
 and observed relock afterward. They do not infer nanosecond accuracy from a boolean.

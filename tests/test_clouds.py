@@ -443,6 +443,16 @@ def test_extended_point_timestamps_still_respect_the_frame_budget():
         validate(message, "lidar", ranges=ENVELOPE, layout="extended")
 
 
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf")])
+def test_extended_timestamps_must_be_finite(value):
+    message = full_cloud(HEALTHY, layout="extended")
+    message.data = bytearray(message.data)
+    field = next(field for field in message.fields if field.name == "time_stamp")
+    struct.pack_into("<d", message.data, field.offset, value)
+    with pytest.raises(AssertionError, match="Nonfinite point timestamp"):
+        validate(message, "lidar", ranges=ENVELOPE, layout="extended")
+
+
 def test_an_intensity_outside_the_reflectance_width_fails():
     message = full_cloud(HEALTHY)
     message.fields[3] = NS(name="intensity", offset=12, datatype=7, count=1)

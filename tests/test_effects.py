@@ -45,7 +45,15 @@ def run(params=None, bench=None, effect=None, rate=10.0, skew=0.0, limits=None, 
 def test_a_stream_matching_the_settings_passes():
     evidence = run()
     assert "return_mode" in evidence["proven"]
-    assert "reflectance_mode" in evidence["proven"]
+    assert "intensity_variation" in evidence["proven"]
+    assert "reflectance_mode" in evidence["unproven"]
+
+
+@pytest.mark.parametrize("mode", ["Intensity", "Reflectivity"])
+def test_unchanged_intensity_is_not_proof_of_mode_application(mode):
+    evidence = run({"reflectance_mode": mode}, {"varied_reflectance": True})
+    assert "reflectance_mode" not in evidence["proven"]
+    assert "cannot distinguish" in evidence["unproven"]["reflectance_mode"]
 
 
 def test_no_clouds_cannot_confirm_anything():
