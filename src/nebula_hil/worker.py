@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .capture import records
 from .clouds import digest
+from .effects import ROI_UNCHANGED
 from .process import run
 from .profile import SETTINGS, Profile, validate_setting
 
@@ -253,182 +254,258 @@ def fault(profile, directory, name):
     )
 
 
+def op_doctor(profile, directory, request):
+    """Prove the environment is usable without contacting the sensor."""
+    import rclpy
+    from ament_index_python.packages import get_package_prefix
+    from nebula_py import SeyondDecoder
+
+    cli(profile, directory, ["--help"])
+    control_module(profile)
+    if rclpy.ok():
+        raise AssertionError("Doctor unexpectedly started with a ROS context")
+    decoder = SeyondDecoder(profile.parameters)
+    decoder.reset()
+    if rclpy.ok():
+        raise AssertionError("Offline decoder created a ROS context")
+    return {
+        "ready": True,
+        "python": sys.executable,
+        "package_prefixes": {
+            name: get_package_prefix(name) for name in ("nebula_seyond", "nebula_py")
+        },
+        "hardware_contacted": False,
+    }
+
+
+def op_snapshot(profile, directory, request):
+    return snapshot(profile)
+
+
+def op_readback(profile, directory, request):
+    cli(profile, directory, [])
+    result = snapshot(profile)
+    if not all(result["device"].get(k) for k in ("model", "serial_number", "fw_version")):
+        raise AssertionError("Device identity/firmware readback incomplete")
+    return result
+
+
+def op_restore(profile, directory, request):
+    settings = request.get("settings") or {}
+    cli(profile, directory, setting_args(settings))
+    readback = snapshot(profile)
+    assert_settings(readback["config"], settings)
+    return observe(profile, directory, settings) | {"readback": readback}
+
+
+def op_configure(profile, directory, request):
+    settings = request.get("settings") or {}
+    cli(profile, directory, setting_args(settings))
+    readback = snapshot(profile)
+    assert_settings(readback["config"], settings)
+    # Overrides carry what the driver needs to make the setting observable,
+    # such as sensor-time stamping for a time_sync case. They are not settings.
+    overrides = settings | (request.get("overrides") or {})
+    return observe(profile, directory, overrides) | {"readback": readback}
+
+
+def op_live(profile, directory, request):
+    return observe(profile, directory, capture=True)
+
+
+def op_receive(profile, directory, request):
+    # An alternative receive path: multicast, sender-port filtering or sensor time.
+    return observe(profile, directory, request.get("overrides") or {})
+
+
+def op_observe(profile, directory, request):
+    """late, soak, active and launch differ only in how one stream is observed."""
+    operation = request["operation"]
+    result = observe(
+        profile,
+        directory,
+        late=operation == "late",
+        active=operation == "active",
+        launch=operation == "launch",
+        duration=profile.limits["soak_s"] if operation == "soak" else None,
+    )
+    if operation == "active":
+        readback = snapshot(profile)
+        # Values the CLI leaves alone are not readback evidence of anything.
+        expected = {
+            key: value
+            for key, value in profile.parameters.items()
+            if key in SETTINGS
+            and not (key == "frame_rate" and value == 0)
+            and not (key.endswith("roi") and value == ROI_UNCHANGED)
+        }
+        assert_settings(readback["config"], expected)
+        result["readback"] = readback
+    return result
+
+
+def op_restart(profile, directory, request):
+    results = []
+    for index in range(profile.limits["restart_cycles"]):
+        child = Path(directory) / f"cycle-{index}"
+        child.mkdir()
+        results.append(observe(profile, child))
+    return {"cycles": results}
+
+
+def op_driver_recovery(profile, directory, request):
+    from .ros_probe import RosProbe
+
+    with RosProbe(profile, directory) as probe:
+        probe.until(probe.publishing_all, profile.limits["discovery_s"])
+        recovery = probe.recover()
+        probe.spin(profile.limits["observe_s"])
+        probe.assert_stream()
+        return probe.metrics() | {"recovery": recovery, "effects": probe.assert_effects()}
+
+
+def op_fault(profile, directory, request):
+    return fault(profile, directory, request["fault"])
+
+
+def op_stream_control(profile, directory, request):
+    # Needs no managed switch or PDU: the sensor's own control plane stops the laser.
+    return disruption(
+        profile,
+        directory,
+        down=lambda: cli(profile, directory, ["--stop"]),
+        up=lambda: cli(profile, directory, ["--start"]),
+        expect="silence",
+        verify_config=True,
+    )
+
+
+def op_reboot(profile, directory, request):
+    # A successful control reply alone does not prove the sensor restarted.
+    return disruption(
+        profile,
+        directory,
+        down=lambda: cli(profile, directory, ["--reboot"]),
+        up=lambda: None,
+        expect="silence",
+        recovery=profile.limits["reboot_s"],
+        verify_config=True,
+    )
+
+
+def op_recover_fault(profile, directory, request):
+    command = profile.data["faults"][request["fault"]]["up"]
+    run(command, Path(directory) / "emergency-up.log", profile.limits["command_s"])
+    return confirm_recovery(profile, directory, request)
+
+
+def op_recover_stream(profile, directory, request):
+    identity = snapshot(profile)
+    if identity["device"].get("serial_number") != request["expected_serial"]:
+        raise RuntimeError("Sensor identity unavailable or changed before emergency restart")
+    cli(profile, directory, ["--start"])
+    return confirm_recovery(profile, directory, request)
+
+
+def confirm_recovery(profile, directory, request):
+    """Observe the recovered stream, allowing a full recovery window for discovery."""
+    recovery = Profile(
+        profile.path,
+        profile.data | {"limits": profile.limits | {"discovery_s": profile.limits["recovery_s"]}},
+    )
+    result = observe(recovery, directory)
+    readback = snapshot(profile)
+    assert_settings(readback["config"], request.get("expected_config", {}))
+    return result | {"recovery_attempted": True, "readback": readback}
+
+
+def op_offline(profile, directory, request):
+    capture = request.get("capture")
+    expected = decode(profile, capture)
+    for size in (1, 7, 128):
+        for cdr in (False, True):
+            if decode(profile, capture, batch_size=size, serialized=cdr) != expected:
+                raise AssertionError(f"Offline partition mismatch: batch={size}, CDR={cdr}")
+    return {"matched_clouds": len(expected), "partitions": 6}
+
+
+def op_replay(profile, directory, request):
+    return replay(profile, directory, request.get("capture"))
+
+
+def op_clock_replay(profile, directory, request):
+    settings = request.get("settings") or {}
+    clock_profile = Profile(
+        profile.path, profile.data | {"parameters": profile.parameters | settings}
+    )
+    return replay(clock_profile, directory, request.get("capture"))
+
+
+def op_download(profile, directory, request):
+    directory = Path(directory)
+    cli(profile, directory, ["--download"])
+    found = {}
+    for name in ("anglehv_table.bin", "geo_calibration.yaml", "sn_calibration.yaml"):
+        path = directory / name
+        if path.is_file() and path.stat().st_size > 0:
+            found[name] = path.stat().st_size
+    if not found:
+        raise AssertionError("CLI exited but no nonempty calibration file was downloaded")
+    angle = directory / "anglehv_table.bin"
+    if not angle.exists():
+        if profile.data["model"] == "HummingbirdD1":
+            raise AssertionError("Compact Hummingbird requires a downloaded angle table")
+        return {"downloaded_bytes": found, "angle_table_consumed": False}
+    # Imported only once a table exists, so a download that produced nothing
+    # still reports that plainly in an environment without the ROS packages.
+    from nebula_msgs.msg import NebulaPackets
+    from nebula_py import SeyondDecoder
+    from rclpy.serialization import deserialize_message
+
+    decoder = SeyondDecoder(profile.parameters | {"calibration_file": str(angle)})
+    clouds = 0
+    for data in records(request.get("capture"), profile.capture_bytes):
+        result = decoder.decode(deserialize_message(data, NebulaPackets))
+        if result.errors:
+            raise AssertionError("Downloaded calibration rejected recorded packets")
+        clouds += len(result)
+    if clouds < profile.limits["min_clouds"]:
+        raise AssertionError("Downloaded angle table did not decode complete captured frames")
+    return {"downloaded_bytes": found, "angle_table_consumed": True}
+
+
+#: Every operation the runner may request, as named in catalog.Case.operation.
+OPERATIONS = {
+    "doctor": op_doctor,
+    "snapshot": op_snapshot,
+    "readback": op_readback,
+    "restore": op_restore,
+    "configure": op_configure,
+    "live": op_live,
+    "receive": op_receive,
+    "late": op_observe,
+    "soak": op_observe,
+    "active": op_observe,
+    "launch": op_observe,
+    "restart": op_restart,
+    "driver_recovery": op_driver_recovery,
+    "fault": op_fault,
+    "stream_control": op_stream_control,
+    "reboot": op_reboot,
+    "recover_fault": op_recover_fault,
+    "recover_stream": op_recover_stream,
+    "offline": op_offline,
+    "replay": op_replay,
+    "clock_replay": op_clock_replay,
+    "download": op_download,
+}
+
+
 def execute(profile, directory, request):
     operation = request["operation"]
-    capture = request.get("capture")
-    settings = request.get("settings") or {}
-    if operation == "doctor":
-        import rclpy
-        from ament_index_python.packages import get_package_prefix
-        from nebula_py import SeyondDecoder
-
-        cli(profile, directory, ["--help"])
-        control_module(profile)
-        if rclpy.ok():
-            raise AssertionError("Doctor unexpectedly started with a ROS context")
-        decoder = SeyondDecoder(profile.parameters)
-        decoder.reset()
-        if rclpy.ok():
-            raise AssertionError("Offline decoder created a ROS context")
-        return {
-            "ready": True,
-            "python": sys.executable,
-            "package_prefixes": {
-                name: get_package_prefix(name) for name in ("nebula_seyond", "nebula_py")
-            },
-            "hardware_contacted": False,
-        }
-    if operation == "snapshot":
-        return snapshot(profile)
-    if operation == "readback":
-        cli(profile, directory, [])
-        result = snapshot(profile)
-        if not all(result["device"].get(k) for k in ("model", "serial_number", "fw_version")):
-            raise AssertionError("Device identity/firmware readback incomplete")
-        return result
-    if operation == "restore":
-        cli(profile, directory, setting_args(settings))
-        readback = snapshot(profile)
-        assert_settings(readback["config"], settings)
-        return observe(profile, directory, settings) | {"readback": readback}
-    if operation == "configure":
-        cli(profile, directory, setting_args(settings))
-        readback = snapshot(profile)
-        assert_settings(readback["config"], settings)
-        # Overrides carry what the driver needs to make the setting observable,
-        # such as sensor-time stamping for a time_sync case. They are not settings.
-        overrides = settings | (request.get("overrides") or {})
-        return observe(profile, directory, overrides) | {"readback": readback}
-    if operation == "live":
-        return observe(profile, directory, capture=True)
-    if operation == "receive":
-        # An alternative receive path: multicast, sender-port filtering or sensor time.
-        return observe(profile, directory, request.get("overrides") or {})
-    if operation in ("late", "soak", "active", "launch"):
-        result = observe(
-            profile,
-            directory,
-            late=operation == "late",
-            active=operation == "active",
-            launch=operation == "launch",
-            duration=profile.limits["soak_s"] if operation == "soak" else None,
-        )
-        if operation == "active":
-            readback = snapshot(profile)
-            expected = {key: value for key, value in profile.parameters.items() if key in SETTINGS}
-            expected = {
-                key: value
-                for key, value in expected.items()
-                if not (key == "frame_rate" and value == 0)
-                and not (key.endswith("roi") and value == 10000)
-            }
-            assert_settings(readback["config"], expected)
-            result["readback"] = readback
-        return result
-    if operation == "restart":
-        results = []
-        for index in range(profile.limits["restart_cycles"]):
-            child = Path(directory) / f"cycle-{index}"
-            child.mkdir()
-            results.append(observe(profile, child))
-        return {"cycles": results}
-    if operation == "driver_recovery":
-        from .ros_probe import RosProbe
-
-        with RosProbe(profile, directory) as probe:
-            probe.until(probe.publishing_all, profile.limits["discovery_s"])
-            recovery = probe.recover()
-            probe.spin(profile.limits["observe_s"])
-            probe.assert_stream()
-            return probe.metrics() | {"recovery": recovery, "effects": probe.assert_effects()}
-    if operation == "fault":
-        return fault(profile, directory, request["fault"])
-    if operation == "stream_control":
-        # Needs no managed switch or PDU: the sensor's own control plane stops the laser.
-        return disruption(
-            profile,
-            directory,
-            down=lambda: cli(profile, directory, ["--stop"]),
-            up=lambda: cli(profile, directory, ["--start"]),
-            expect="silence",
-            verify_config=True,
-        )
-    if operation == "reboot":
-        # A successful control reply alone does not prove the sensor restarted.
-        return disruption(
-            profile,
-            directory,
-            down=lambda: cli(profile, directory, ["--reboot"]),
-            up=lambda: None,
-            expect="silence",
-            recovery=profile.limits["reboot_s"],
-            verify_config=True,
-        )
-    if operation in ("recover_fault", "recover_stream"):
-        if operation == "recover_fault":
-            command = profile.data["faults"][request["fault"]]["up"]
-            run(command, Path(directory) / "emergency-up.log", profile.limits["command_s"])
-        else:
-            identity = snapshot(profile)
-            if identity["device"].get("serial_number") != request["expected_serial"]:
-                raise RuntimeError(
-                    "Sensor identity unavailable or changed before emergency restart"
-                )
-            cli(profile, directory, ["--start"])
-        recovery = Profile(
-            profile.path,
-            profile.data
-            | {"limits": profile.limits | {"discovery_s": profile.limits["recovery_s"]}},
-        )
-        result = observe(recovery, directory)
-        readback = snapshot(profile)
-        assert_settings(readback["config"], request.get("expected_config", {}))
-        return result | {"recovery_attempted": True, "readback": readback}
-    if operation == "offline":
-        expected = decode(profile, capture)
-        for size in (1, 7, 128):
-            for cdr in (False, True):
-                if decode(profile, capture, batch_size=size, serialized=cdr) != expected:
-                    raise AssertionError(f"Offline partition mismatch: batch={size}, CDR={cdr}")
-        return {"matched_clouds": len(expected), "partitions": 6}
-    if operation == "replay":
-        return replay(profile, directory, capture)
-    if operation == "clock_replay":
-        clock_profile = Profile(
-            profile.path, profile.data | {"parameters": profile.parameters | settings}
-        )
-        return replay(clock_profile, directory, capture)
-    if operation == "download":
-        cli(profile, directory, ["--download"])
-        found = {
-            name: (Path(directory) / name).stat().st_size
-            for name in ("anglehv_table.bin", "geo_calibration.yaml", "sn_calibration.yaml")
-            if (Path(directory) / name).is_file() and (Path(directory) / name).stat().st_size > 0
-        }
-        if not found:
-            raise AssertionError("CLI exited but no nonempty calibration file was downloaded")
-        angle = Path(directory) / "anglehv_table.bin"
-        if angle.exists():
-            from nebula_py import SeyondDecoder
-
-            decoder = SeyondDecoder(profile.parameters | {"calibration_file": str(angle)})
-            from nebula_msgs.msg import NebulaPackets
-            from rclpy.serialization import deserialize_message
-
-            count = 0
-            for data in records(capture, profile.capture_bytes):
-                result = decoder.decode(deserialize_message(data, NebulaPackets))
-                if result.errors:
-                    raise AssertionError("Downloaded calibration rejected recorded packets")
-                count += len(result)
-            if count < profile.limits["min_clouds"]:
-                raise AssertionError(
-                    "Downloaded angle table did not decode complete captured frames"
-                )
-        elif profile.data["model"] == "HummingbirdD1":
-            raise AssertionError("Compact Hummingbird requires a downloaded angle table")
-        return {"downloaded_bytes": found, "angle_table_consumed": angle.exists()}
-    raise ValueError(f"Unknown worker operation: {operation}")
+    if operation not in OPERATIONS:
+        raise ValueError(f"Unknown worker operation: {operation}")
+    return OPERATIONS[operation](profile, directory, request)
 
 
 def main():
