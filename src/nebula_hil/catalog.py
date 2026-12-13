@@ -4,7 +4,7 @@ import math
 from dataclasses import asdict, dataclass
 from itertools import product
 
-from .profile import SETTINGS
+from .profile import MODEL_LIMITS, SETTINGS
 
 #: Settings whose supported values are a closed set, so omissions are reportable.
 ENUMERATED = {name: values for name, values in SETTINGS.items() if values}
@@ -175,6 +175,9 @@ def cases(profile, combinations=False):
             )
         # A value the driver accepts but the profile omits is untested coverage,
         # not absent coverage. Report it so no campaign silently narrows itself.
+        # A value this model does not publish is neither: say so, rather than
+        # inviting an operator to add coverage the sensor cannot give them.
+        published = MODEL_LIMITS[profile.data["model"]].get(key)
         omitted = ENUMERATED.get(key, set()) - {str(value) for value in values}
         for value in sorted(omitted):
             result.append(
@@ -182,7 +185,11 @@ def cases(profile, combinations=False):
                     f"config.{key}.{value}",
                     "configure",
                     key,
-                    blocked="Supported by the driver but absent from the profile matrix",
+                    blocked=(
+                        "Supported by the driver but absent from the profile matrix"
+                        if published is None or value in published
+                        else f"Not published for {profile.data['model']}; the driver refuses it"
+                    ),
                 )
             )
     for fault, feature in (

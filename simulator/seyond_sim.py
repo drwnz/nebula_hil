@@ -38,6 +38,7 @@ MODELS = {
         "compact": None,
         "scan_ids": 128,
         "anglehv": None,
+        "letter": "k",
     },
     "RobinW": {
         "falcon": False,
@@ -48,6 +49,7 @@ MODELS = {
         # robinw_channel_mapping holds 48 entries, indexed scan_id * 8 + channel.
         "compact_scan_ids": 6,
         "anglehv": {"sets": 6, "packet_type": sp.ANGLEHV_TYPE_ROBINW},
+        "letter": "w",
     },
     "RobinE1X": {
         "falcon": False,
@@ -58,6 +60,10 @@ MODELS = {
         "compact_scan_ids": 24,
         # E1X gates on the larger E2X table, so that is what must be served.
         "anglehv": {"sets": 24, "packet_type": sp.ANGLEHV_TYPE_ROBINE2X},
+        # The SDK names k/K/f, w and l, but not Robin E1X Plus; "e" is this
+        # simulator's placeholder, and the CLI treats it as unidentified, which
+        # is what it would do against the real part today.
+        "letter": "e",
     },
     "HummingbirdD1": {
         "falcon": False,
@@ -72,6 +78,7 @@ MODELS = {
             "packet_type": sp.ANGLEHV_TYPE_HUMMINGBIRD,
             "hummingbird": True,
         },
+        "letter": "h",
     },
 }
 
@@ -127,7 +134,7 @@ class State:
         self.commands = []
         self.attributes = {
             "sn": args.serial,
-            "model": args.model.lower(),
+            "model": MODELS[args.model]["letter"],
             "sw_version": "sim-1.0.0",
             "fw_version": "App Version: sim-1.0.0",
             "version": "App Version: sim-1.0.0",
@@ -143,7 +150,7 @@ class State:
         }
         self._anglehv = None
         rate = getattr(args, "rate", 0.0) or 10.0
-        self.i_config = {"time time_stamping": "0", "motor galvo_framerate": str(rate)}
+        self.i_config = {"time time_stamping": "0", self.rate_key: str(rate)}
 
     def anglehv_table(self):
         """The calibration blob this model's sensor would serve, built once."""
@@ -178,10 +185,20 @@ class State:
         return RETURN_MODE_TO_MRM.get(self.get("return_mode") or "1", 1)
 
     @property
+    def rate_key(self):
+        """The config entry this model keeps its frame rate in, as the SDK reads it.
+
+        HummingbirdD1 uses the spad section and the rest the galvo section, so a
+        write to the other one is accepted here and then has no effect, exactly
+        as it would on the device.
+        """
+        return "spad frame_rate" if self.model == "HummingbirdD1" else "motor galvo_framerate"
+
+    @property
     def frame_rate(self):
         try:
-            return max(0.5, float(self.i_config["motor galvo_framerate"]))
-        except (TypeError, ValueError):
+            return max(0.5, float(self.i_config[self.rate_key]))
+        except (KeyError, TypeError, ValueError):
             return 10.0
 
 
@@ -384,7 +401,11 @@ class ControlTcpHandler(socketserver.StreamRequestHandler):
                 "get_version": "version",
                 "get_fw_version": "fw_version",
             }[head[0]]
-            return st.get(key) or "error: no such attribute"
+            value = st.get(key)
+            if value is None:
+                return "error: no such attribute"
+            # lidar_communication.cpp parses this reply as "model: %c".
+            return f"model: {value}" if head[0] == "get_model" else value
         if head[0] == "get_network":
             return json.dumps(
                 {
@@ -413,8 +434,8 @@ class ControlTcpHandler(socketserver.StreamRequestHandler):
                     "count3=0",
                 ]
             )
-        if head[0] == "get_framerate":
-            return st.i_config.get("motor galvo_framerate", "10.0")
+        if head[0] == "get_frame_rate":
+            return st.i_config.get(st.rate_key, "10.0")
         if head[0] == "set_network":
             return "OK"
         if head[0] == "save_config":

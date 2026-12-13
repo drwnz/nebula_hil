@@ -40,6 +40,10 @@ def cli(profile, directory, args):
         str(Path(profile.data["nebula_source"]) / "scripts/seyond_config.py"),
         "--sensor-ip",
         profile.parameters["sensor_ip"],
+        # get_model answers with a letter the vendor SDK only partly names, so
+        # the profile states the model and its published limits are enforced.
+        "--sensor-model",
+        profile.data["model"],
         *args,
     ]
     run(command, Path(directory) / "cli.log", profile.limits["command_s"], cwd=directory)
@@ -55,11 +59,11 @@ def assert_settings(actual, expected):
             raise AssertionError(f"{name}: requested {value!r}, read back {got!r}")
 
 
-def setting_args(settings):
+def setting_args(settings, model=None):
     if not settings or set(settings) - SETTINGS.keys():
         raise ValueError("Only measurement settings can be changed by this helper")
     for name, value in settings.items():
-        validate_setting(name, value)
+        validate_setting(name, value, model)
     return [
         part
         for key, value in settings.items()
@@ -291,7 +295,7 @@ def op_readback(profile, directory, request):
 
 def op_restore(profile, directory, request):
     settings = request.get("settings") or {}
-    cli(profile, directory, setting_args(settings))
+    cli(profile, directory, setting_args(settings, profile.data["model"]))
     readback = snapshot(profile)
     assert_settings(readback["config"], settings)
     return observe(profile, directory, settings) | {"readback": readback}
@@ -299,7 +303,7 @@ def op_restore(profile, directory, request):
 
 def op_configure(profile, directory, request):
     settings = request.get("settings") or {}
-    cli(profile, directory, setting_args(settings))
+    cli(profile, directory, setting_args(settings, profile.data["model"]))
     readback = snapshot(profile)
     assert_settings(readback["config"], settings)
     # Overrides carry what the driver needs to make the setting observable,

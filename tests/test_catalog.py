@@ -73,12 +73,29 @@ def test_omitted_enum_values_are_blocked_not_absent(make_profile, profile_data):
     profile_data["matrix"]["time_sync"] = ["Host"]
     profile_data["matrix"]["reflectance_mode"] = ["Reflectivity"]
     plan = {case.name: case for case in cases(make_profile(profile_data))}
-    for name in ("config.time_sync.PTP", "config.time_sync.GPS", "config.time_sync.File"):
-        assert "absent from the profile matrix" in plan[name].blocked
+    assert "absent from the profile matrix" in plan["config.time_sync.PTP"].blocked
+    # GPS and a time file are documented for no model, so neither is coverage
+    # an operator could add: the report must not read as though it were.
+    for name in ("config.time_sync.GPS", "config.time_sync.File"):
+        assert "Not published" in plan[name].blocked
     assert plan["config.reflectance_mode.None"].blocked
     assert not plan["config.reflectance_mode.Reflectivity"].blocked
     # A blocked value must never be admitted as a mutation.
     assert not plan["config.time_sync.GPS"].control
+
+
+def test_a_models_own_limits_decide_which_omissions_are_coverage(make_profile, profile_data):
+    """Dual is coverage on Falcon Kinetic and an impossibility on Hummingbird D1."""
+    profile_data["matrix"]["return_mode"] = ["Single"]
+    plan = {case.name: case for case in cases(make_profile(profile_data))}
+    assert "absent from the profile matrix" in plan["config.return_mode.Dual"].blocked
+    profile_data["model"] = "HummingbirdD1"
+    profile_data["parameters"]["sensor_model"] = "HummingbirdD1"
+    profile_data["parameters"]["return_mode"] = "Single"
+    profile_data["matrix"]["frame_rate"] = [10.0]
+    profile_data["matrix"]["time_sync"] = ["Host"]
+    plan = {case.name: case for case in cases(make_profile(profile_data))}
+    assert "Not published for HummingbirdD1" in plan["config.return_mode.Dual"].blocked
 
 
 def test_every_supported_value_is_planned(make_profile):

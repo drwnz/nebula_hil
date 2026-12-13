@@ -88,7 +88,9 @@ limits:
 # your unit's firmware. Confirm each by readback; remove what your firmware rejects
 # and say why in notes. Values you omit are reported as blocked, never as passing.
 matrix:
-  return_mode: [Single, Dual, StrongestFurthest]
+  # Hummingbird D1 user manual: "Echo Mode: Single Echo"; it reports no
+  # second return, so neither dual mode can be requested of it.
+  return_mode: [Single]
   reflectance_mode: ["None", Intensity, Reflectivity]
   # Hummingbird D1 user manual: frame rate 10 FPS.
   frame_rate: [10.0]

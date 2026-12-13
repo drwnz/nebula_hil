@@ -16,6 +16,42 @@ SETTINGS = {
     "horizontal_roi": None,
     "vertical_roi": None,
 }
+#: What each model's documentation publishes, mirroring the table the driver
+#: enforces in nebula_seyond_common and the one in docs/validation.md. A profile
+#: that sweeps a value outside these is refused when it is loaded, rather than
+#: failing part-way through a run.
+MODEL_LIMITS = {
+    "FalconK": {
+        "frame_rate": (5.0, 20.0),
+        "return_mode": {"Single", "Dual", "StrongestFurthest"},
+        "time_sync": {"Host", "PTP", "NTP"},
+        "roi": (20.0, 6.0),
+    },
+    "RobinW": {
+        "frame_rate": (10.0, 20.0),
+        "return_mode": {"Single", "Dual", "StrongestFurthest"},
+        "time_sync": {"Host", "PTP"},
+        "roi": None,
+    },
+    "RobinE1X": {
+        "frame_rate": (10.0, 10.0),
+        "return_mode": {"Single", "Dual", "StrongestFurthest"},
+        "time_sync": {"Host", "PTP"},
+        "roi": None,
+    },
+    "HummingbirdD1": {
+        "frame_rate": (10.0, 10.0),
+        # Hummingbird D1 user manual: "Echo Mode: Single Echo".
+        "return_mode": {"Single"},
+        "time_sync": {"Host", "PTP"},
+        "roi": None,
+    },
+}
+#: The widest band any model publishes, for the paths that have no model in hand.
+WIDEST_FRAME_RATES = (
+    min(limits["frame_rate"][0] for limits in MODEL_LIMITS.values()),
+    max(limits["frame_rate"][1] for limits in MODEL_LIMITS.values()),
+)
 FAULTS = {"link", "power", "ptp", "control_plane"}
 RECEIVE = {"multicast_ip", "udp_source_port"}
 #: What the physical bench can demonstrate. Each false turns the matching
@@ -26,16 +62,29 @@ BENCH = {"multi_return", "varied_reflectance", "roi_steering", "host_traceable_c
 RANGES = {"max_distance_m", "channels", "max_point_time_s"}
 
 
-def validate_setting(name, value):
+def validate_setting(name, value, model=None):
+    """Check one setting, against a model's published limits when one is known.
+
+    Without a model the widest band any Seyond publishes is used, so values read
+    back from a device are still bounded without guessing which part sent them.
+    """
+    limits = MODEL_LIMITS[model] if model else None
     if name not in SETTINGS:
         raise ValueError(f"Unsupported setting: {name}")
     if SETTINGS[name] is not None:
-        if not isinstance(value, str) or value not in SETTINGS[name]:
-            raise ValueError(f"Unsupported {name}: {value!r}")
+        allowed = limits[name] if limits and name in limits else SETTINGS[name]
+        if not isinstance(value, str) or value not in allowed:
+            raise ValueError(f"{model or 'Seyond'} does not support {name} {value!r}")
     elif isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         raise ValueError(f"{name} requires finite numbers")
-    elif name == "frame_rate" and not 5 <= value <= 20:
-        raise ValueError("frame_rate must be in 5..20")
+    elif name == "frame_rate":
+        low, high = limits["frame_rate"] if limits else WIDEST_FRAME_RATES
+        if not low <= value <= high:
+            raise ValueError(f"{model or 'Seyond'} publishes {low:g}..{high:g} Hz, not {value:g}")
+    elif limits and limits["roi"] is not None:
+        bound = limits["roi"][0 if name == "horizontal_roi" else 1]
+        if abs(value) > bound:
+            raise ValueError(f"{model} moves {name} {bound:g} degrees either way, not {value:g}")
 
 
 def positive(value, name):
@@ -184,7 +233,7 @@ class Profile:
             if len(values) > 64 or len({str(value) for value in values}) != len(values):
                 raise ValueError(f"{setting} has too many or duplicate values")
             for value in values:
-                validate_setting(setting, value)
+                validate_setting(setting, value, data["model"])
         faults = data.get("faults", {})
         if not isinstance(faults, dict) or set(faults) - FAULTS:
             raise ValueError("Unknown fault")

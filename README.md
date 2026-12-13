@@ -66,8 +66,11 @@ documentation addresses.
 
 Each template's matrix is pre-approved against that model's **published** Seyond
 documentation, not against your unit: Falcon Kinetic, Hummingbird D1 and Robin E1X
-Plus are documented at 10 FPS, Robin-W at 10-20 FPS, and only Falcon Kinetic lists
-NTP. Review **every matrix value** against your firmware and confirm it by readback.
+Plus are documented at 10 FPS, Robin-W at 10-20 FPS, only Falcon Kinetic lists NTP,
+and Hummingbird D1 reports a single echo only. A profile that sweeps a value its
+model does not publish is refused when it loads, rather than failing part-way
+through a run. Review **every matrix value** against your firmware and confirm it
+by readback.
 Any supported value you leave out is reported as a blocked case, never omitted, so
 narrowing coverage stays visible in the report instead of disappearing from it.
 

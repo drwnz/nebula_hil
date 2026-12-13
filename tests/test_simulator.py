@@ -150,8 +150,9 @@ def test_http_control_protocol_uses_real_loopback_requests(keepalive):
     connection = http.client.HTTPConnection(*server.server_address, timeout=2)
     try:
         for query, expected in [
-            ("get_model", b"falconk"),
-            ("model", b"falconk"),
+            # Real firmware answers with one letter; the SDK reads "model: %c".
+            ("get_model", b"k"),
+            ("model", b"k"),
             ("set_roi=1.5%2C-2.5", b"OK"),
             ("get_roi", b"1.5,-2.5"),
             ("get_missing", b"error: no such attribute"),
@@ -218,7 +219,8 @@ def test_tcp_configuration_and_streaming_dispatch():
     assert handler.dispatch("start 8010", sensor) is None
     assert sensor.streaming
     for command, expected in [
-        ("get_model", "falconk"),
+        # lidar_communication.cpp parses the model reply as "model: %c".
+        ("get_model", "model: k"),
         ("get_sn", sensor.args.serial),
         ("set_network 127.0.0.1", "OK"),
         ("save_config", "OK"),
@@ -226,7 +228,7 @@ def test_tcp_configuration_and_streaming_dispatch():
         assert handler.dispatch(command, sensor) == expected
     assert handler.dispatch("set_i_config motor galvo_framerate 20", sensor) == "OK"
     assert sensor.frame_rate == 20
-    assert handler.dispatch("get_framerate", sensor) == "20"
+    assert handler.dispatch("get_frame_rate", sensor) == "20"
     assert json.loads(handler.dispatch("get_i_config motor galvo_framerate", sensor)) == {
         "response": {"galvo_framerate": "20"}
     }
@@ -236,6 +238,30 @@ def test_tcp_configuration_and_streaming_dispatch():
     assert handler.dispatch("unsupported", sensor).startswith("error:")
     sensor.faults.add("tcp-error-reply")
     assert handler.dispatch("start", sensor).startswith("error:")
+
+
+@pytest.mark.parametrize(
+    "model,letter,rate_key,other_key",
+    [
+        ("FalconK", "k", "motor galvo_framerate", "spad frame_rate"),
+        ("RobinW", "w", "motor galvo_framerate", "spad frame_rate"),
+        ("HummingbirdD1", "h", "spad frame_rate", "motor galvo_framerate"),
+    ],
+)
+def test_each_model_keeps_its_rate_where_the_sdk_reads_it(model, letter, rate_key, other_key):
+    """A write to the wrong config section is accepted and then has no effect.
+
+    That is how the device behaves, and it is the only way a driver that writes
+    the wrong section can be caught here rather than on hardware.
+    """
+    sensor = state(model)
+    handler = object.__new__(sim.ControlTcpHandler)
+    assert handler.dispatch("get_model", sensor) == f"model: {letter}"
+    assert handler.dispatch(f"set_i_config {rate_key} 15", sensor) == "OK"
+    assert sensor.frame_rate == 15
+    assert handler.dispatch("get_frame_rate", sensor) == "15"
+    assert handler.dispatch(f"set_i_config {other_key} 20", sensor) == "OK"
+    assert sensor.frame_rate == 15
 
 
 @pytest.mark.parametrize("fault", [None, "cal-md5-mismatch", "cal-no-trailer"])

@@ -13,12 +13,14 @@ def test_templates(model):
 
 
 # Published Seyond documentation: Falcon Kinetic and Hummingbird D1 are 10 FPS,
-# Robin E1X Plus is 10 Hz, Robin-W is 10-20 FPS. Only Falcon Kinetic lists NTP.
+# Robin E1X Plus is 10 Hz, Robin-W is 10-20 FPS. Only Falcon Kinetic lists NTP,
+# and only Hummingbird D1 is limited to a single echo.
+BOTH_DUALS = ["Dual", "Single", "StrongestFurthest"]
 DOCUMENTED = {
-    "FalconK": ([10.0], ["Host", "PTP", "NTP"]),
-    "RobinW": ([10.0, 20.0], ["Host", "PTP"]),
-    "RobinE1X": ([10.0], ["Host", "PTP"]),
-    "HummingbirdD1": ([10.0], ["Host", "PTP"]),
+    "FalconK": ([10.0], ["Host", "PTP", "NTP"], BOTH_DUALS),
+    "RobinW": ([10.0, 20.0], ["Host", "PTP"], BOTH_DUALS),
+    "RobinE1X": ([10.0], ["Host", "PTP"], BOTH_DUALS),
+    "HummingbirdD1": ([10.0], ["Host", "PTP"], ["Single"]),
 }
 
 
@@ -26,11 +28,52 @@ DOCUMENTED = {
 def test_templates_match_documented_capabilities(model):
     path = Path(__file__).resolve().parents[1] / f"profiles/{model}.example.yaml"
     matrix = Profile.load(path).data["matrix"]
-    rate, sync = DOCUMENTED[model]
+    rate, sync, returns = DOCUMENTED[model]
     assert matrix["frame_rate"] == rate
     assert matrix["time_sync"] == sync
+    assert sorted(matrix["return_mode"]) == returns
     # Every template must offer the full reflectance enum, including None.
     assert sorted(matrix["reflectance_mode"]) == ["Intensity", "None", "Reflectivity"]
+
+
+@pytest.mark.parametrize(
+    "model,setting,value,refused",
+    [
+        # A rate one model publishes is refused on a model that does not.
+        ("FalconK", "frame_rate", 15.0, False),
+        ("RobinW", "frame_rate", 15.0, False),
+        ("RobinE1X", "frame_rate", 15.0, True),
+        ("HummingbirdD1", "frame_rate", 15.0, True),
+        ("RobinW", "frame_rate", 5.0, True),
+        ("FalconK", "frame_rate", 5.0, False),
+        # Hummingbird D1 reports a single echo only.
+        ("HummingbirdD1", "return_mode", "Dual", True),
+        ("RobinW", "return_mode", "Dual", False),
+        # Only Falcon Kinetic lists NTP, and nobody lists GPS or a time file.
+        ("FalconK", "time_sync", "NTP", False),
+        ("RobinW", "time_sync", "NTP", True),
+        ("FalconK", "time_sync", "GPS", True),
+        ("RobinE1X", "time_sync", "File", True),
+        # Falcon Kinetic manual 3.3.5 bounds the ROI centre; nobody else does.
+        ("FalconK", "horizontal_roi", 20.0, False),
+        ("FalconK", "horizontal_roi", 20.5, True),
+        ("FalconK", "vertical_roi", -6.5, True),
+        ("RobinW", "horizontal_roi", 45.0, False),
+    ],
+)
+def test_a_profile_cannot_sweep_what_its_model_does_not_publish(
+    make_profile, profile_data, model, setting, value, refused
+):
+    """Caught when the profile loads, not part-way through a run."""
+    profile_data["model"] = model
+    profile_data["parameters"]["sensor_model"] = model
+    profile_data["parameters"]["return_mode"] = "Single"
+    profile_data["matrix"] = {setting: [value]}
+    if refused:
+        with pytest.raises(ValueError):
+            make_profile(profile_data)
+    else:
+        make_profile(profile_data)
 
 
 def test_templates_are_not_one_file_copied(make_profile):

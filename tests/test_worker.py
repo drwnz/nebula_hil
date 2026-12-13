@@ -11,6 +11,9 @@ def test_cli_real_argv_no_shell(make_profile, tmp_path, monkeypatch):
     argv = calls[0][0][0]
     assert argv[-2:] == ["--return-mode", "Dual"]
     assert argv[0] == "/usr/bin/python3"
+    # The profile states the model, so the CLI enforces that model's limits
+    # instead of guessing from the single letter get_model answers with.
+    assert argv[argv.index("--sensor-model") + 1] == profile.data["model"]
     assert "shell" not in calls[0][1]
 
 

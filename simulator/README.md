@@ -48,8 +48,8 @@ to each model's gate (`has_compact_calibration`), wrapped in the data-packet
 header the sensor puts on it and the driver strips. Table angles are laid out to
 fall inside the compact field-of-view gate, which silently drops beams outside it.
 
-Two sensor behaviours are mirrored deliberately, because without them the driver
-looks broken when it is not:
+Several sensor behaviours are mirrored deliberately, because without them the
+driver looks broken when it is not, or is wrong without anything noticing:
 
 - The driver writes three fields to `udp_ports_ip` but reads a fourth back for
   the destination IP, so the simulator appends it on read, as a real unit does.
@@ -64,6 +64,17 @@ looks broken when it is not:
   answers them. The driver sends them over TCP without awaiting a reply, while
   `raw_command()` in the CLI tries HTTP on 8010 first and treats an empty body as
   a failure, so a silent HTTP reply would send it back to a silent TCP port.
+- `get_model` answers with one letter, prefixed, as `lidar_communication.cpp`
+  parses it (`"model: %c"`): `k` for FalconK, `w` for RobinW and `h` for
+  HummingbirdD1. The vendor SDK does not publish a letter for Robin E1X Plus, so
+  `e` is this simulator's placeholder; tooling treats it as unidentified, which
+  is what it would do against the real part.
+- Each model keeps its frame rate in the config section the SDK reads it from:
+  `motor galvo_framerate` for the Falcons and Robins, `spad frame_rate` for
+  HummingbirdD1. A write to the other section is accepted and then has no
+  effect, so a driver that writes the wrong one is caught here instead of on
+  hardware. `get_frame_rate` answers from whichever section that model uses;
+  the SDK itself only asks the Robins that way.
 
 ## Running it
 
