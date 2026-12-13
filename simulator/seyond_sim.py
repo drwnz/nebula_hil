@@ -249,18 +249,16 @@ class ControlHttp(BaseHTTPRequestHandler):
             self._reply("OK")
             return
 
-        if query.startswith("get_"):
-            value = st.get(query[4:])
-            if query[4:] == "udp_ports_ip" and value is not None:
-                value = ",".join(value.split(",")[:3] + [st.args.host_ip])
-            self._reply("error: no such attribute" if value is None else value)
-            return
-
-        # The configuration CLI queries bare attribute names (/command/?model).
-        value = st.get(query)
-        if query == "udp_ports_ip" and value is not None:
+        # The configuration CLI asks for get_<name> and for the bare name alike.
+        prefixed = query.startswith("get_")
+        name = query[4:] if prefixed else query
+        value = st.get(name)
+        if name == "udp_ports_ip" and value is not None:
             value = ",".join(value.split(",")[:3] + [st.args.host_ip])
-        self._reply("error: unparsed command" if value is None else value)
+        if value is None:
+            self._reply("error: no such attribute" if prefixed else "error: unparsed command")
+            return
+        self._reply(value)
 
 
 def head_of(command):
@@ -420,6 +418,32 @@ class ThreadedTcp(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
 
+def falcon_point(radius, reflectance, second):
+    return sp.channel_point(radius, reflectance, second_return=second)
+
+
+def enhanced_point(radius, reflectance, second):
+    return sp.en_channel_point(radius, reflectance, reflectance, second_return=second)
+
+
+def compact_point(radius, reflectance, second):
+    return sp.co_channel_point(radius, reflectance, second_return=second)
+
+
+def falcon_scale(step, channel, second):
+    """1/200 m units: a 10..50 m target, varied so intensity is never constant."""
+    radius = (2600 if second else 2000) + ((step * 7 + channel * 13) % 8000)
+    reflectance = (20 if second else 40) + (step + channel) % (100 if second else 200)
+    return radius, reflectance
+
+
+def enhanced_scale(step, channel, second):
+    """1/400 m units, shared by the enhanced and compact layouts."""
+    radius = (5200 if second else 4000) + ((step * 11 + channel * 17) % 16000)
+    reflectance = (30 if second else 50) + (step + channel) % (1000 if second else 2000)
+    return radius, reflectance
+
+
 def build_frame(st, frame_index, blocks_per_packet=20, packets_per_frame=4):
     """One frame as a list of wire packets, honouring the live return-mode attribute."""
     spec = MODELS[st.model]
@@ -428,6 +452,15 @@ def build_frame(st, frame_index, blocks_per_packet=20, packets_per_frame=4):
     dual = mrm in (2, 3)
     sizes = COMPACT_SIZES if layout == "compact" else spec["sphere_sizes"]
     item_size = sizes[1] if dual else sizes[0]
+    item_type = spec["compact"] if layout == "compact" else spec["sphere"]
+    declared_item_number = blocks_per_packet
+    # Layout faults are the same for every packet in the frame.
+    if "unsupported-type" in st.faults:
+        item_type = 99
+    if "mismatched-return-mode" in st.faults:
+        mrm = 1 if dual else 2
+    if "giant-item-number" in st.faults:
+        declared_item_number = 0xFFFFFF
     out = []
     now_us = time.time() * 1e6
 
@@ -442,55 +475,28 @@ def build_frame(st, frame_index, blocks_per_packet=20, packets_per_frame=4):
             if layout == "compact":
                 # Compact beams take their angles from the anglehv table, indexed
                 # by scan_id/scan_idx, so both must stay inside the table.
-                scan_id = step % spec["compact_scan_ids"]
                 scan_idx = (step * 8) % (sp.HUMMINGBIRD_TABLE_WIDTH - 8)
                 body += sp.co_block_header(
-                    h_angle, v_angle, ts_10us, scan_idx, scan_id, facet=step % 4
+                    h_angle,
+                    v_angle,
+                    ts_10us,
+                    scan_idx,
+                    step % spec["compact_scan_ids"],
+                    facet=step % 4,
                 )
-                for channel in range(8):
-                    radius = 4000 + ((step * 11 + channel * 17) % 16000)
-                    body += sp.co_channel_point(radius, 50 + (step + channel) % 2000)
-                if dual:
-                    for channel in range(8):
-                        radius = 5200 + ((step * 11 + channel * 17) % 16000)
-                        body += sp.co_channel_point(
-                            radius, 30 + (step + channel) % 1000, second_return=1
-                        )
+                emit, scale, channels = compact_point, enhanced_scale, 8
             elif spec["falcon"]:
                 scan_id = step % spec["scan_ids"]
                 body += sp.block_header(h_angle, v_angle, ts_10us, step, scan_id, facet=step % 4)
-                for channel in range(4):
-                    # 1/200 m units: a 10..50 m target, varied so intensity is not constant.
-                    radius = 2000 + ((step * 7 + channel * 13) % 8000)
-                    body += sp.channel_point(radius, 40 + (step + channel) % 200)
-                if dual:
-                    for channel in range(4):
-                        radius = 2600 + ((step * 7 + channel * 13) % 8000)
-                        body += sp.channel_point(
-                            radius, 20 + (step + channel) % 100, second_return=1
-                        )
+                emit, scale, channels = falcon_point, falcon_scale, 4
             else:
                 scan_id = step % spec["scan_ids"]
                 body += sp.en_block_header(h_angle, v_angle, ts_10us, step, scan_id, facet=step % 4)
-                for channel in range(4):
-                    # 1/400 m units for the enhanced layout.
-                    radius = 4000 + ((step * 11 + channel * 17) % 16000)
-                    refl = 50 + (step + channel) % 2000
-                    body += sp.en_channel_point(radius, refl, refl)
-                if dual:
-                    for channel in range(4):
-                        radius = 5200 + ((step * 11 + channel * 17) % 16000)
-                        refl = 30 + (step + channel) % 1000
-                        body += sp.en_channel_point(radius, refl, refl, second_return=1)
+                emit, scale, channels = enhanced_point, enhanced_scale, 4
 
-        item_type = spec["compact"] if layout == "compact" else spec["sphere"]
-        declared_item_number = blocks_per_packet
-        if "unsupported-type" in st.faults:
-            item_type = 99
-        if "mismatched-return-mode" in st.faults:
-            mrm = 2 if not dual else 1
-        if "giant-item-number" in st.faults:
-            declared_item_number = 0xFFFFFF
+            for second in (0, 1) if dual else (0,):
+                for channel in range(channels):
+                    body += emit(*scale(step, channel, second), second)
 
         header = sp.common_header(0, now_us, seq=frame_index) + sp.data_packet_header(
             falcon=spec["falcon"],
