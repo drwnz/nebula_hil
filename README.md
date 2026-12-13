@@ -209,6 +209,9 @@ uses passive reception and makes no sensor control requests; it still requires
 Before each configuration mutation, the runner rechecks serial and snapshots the
 affected settings. Missing readback prevents mutation. ROI restores both axes.
 Settings are restored/read back and ROS streaming is rechecked even on test failure.
+Baseline parameters and restorable readback values must satisfy the model's
+published limits. A setting that the CLI could not restore blocks the mutation
+before it starts, even when that value would be accepted on a different model.
 A restore failure stops subsequent admitted tests and flags operator recovery.
 If an internal stream-stop/reboot worker is killed or fails, the parent rechecks
 sensor identity, attempts streaming restart, and verifies recovery independently

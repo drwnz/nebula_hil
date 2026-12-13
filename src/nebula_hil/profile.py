@@ -7,6 +7,8 @@ from pathlib import Path
 
 import yaml
 
+from .effects import ROI_UNCHANGED
+
 MODELS = {"FalconK", "RobinW", "RobinE1X", "HummingbirdD1"}
 SETTINGS = {
     "return_mode": {"Single", "Dual", "StrongestFurthest"},
@@ -80,7 +82,9 @@ def validate_setting(name, value, model=None):
     elif name == "frame_rate":
         low, high = limits["frame_rate"] if limits else WIDEST_FRAME_RATES
         if not low <= value <= high:
-            raise ValueError(f"{model or 'Seyond'} publishes {low:g}..{high:g} Hz, not {value:g}")
+            raise ValueError(
+                f"{model or 'Seyond'} publishes frame_rate {low:g}..{high:g} Hz, not {value:g}"
+            )
     elif limits and limits["roi"] is not None:
         bound = limits["roi"][0 if name == "horizontal_roi" else 1]
         if abs(value) > bound:
@@ -151,6 +155,14 @@ class Profile:
             raise ValueError("use_sensor_time must be explicit boolean")
         if params.get("return_mode") not in SETTINGS["return_mode"]:
             raise ValueError("An explicit valid return_mode is required")
+        for name in SETTINGS.keys() & params.keys():
+            value = params[name]
+            if type(value) in (int, float) and (
+                (name == "frame_rate" and value == 0)
+                or (name.endswith("roi") and value == ROI_UNCHANGED)
+            ):
+                continue
+            validate_setting(name, value, data["model"])
         for name in ("udp_port", "udp_message_port", "udp_status_port"):
             if type(params.get(name)) is not int or not 1 <= params[name] <= 65535:
                 raise ValueError(f"{name} must be in 1..65535")

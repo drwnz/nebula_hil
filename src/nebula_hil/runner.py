@@ -58,7 +58,7 @@ def restorable(snapshot, case, profile):
     if any(value is None for value in original.values()):
         raise ValueError("Refusing mutation: original values are unavailable for restoration")
     for name, value in original.items():
-        validate_setting(name, value)
+        validate_setting(name, value, profile.data["model"])
     if case.operation == "active":
         # Active ROS setup always reissues network settings. Refuse any readdressing.
         params = profile.parameters

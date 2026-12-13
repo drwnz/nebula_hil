@@ -5,7 +5,7 @@ These are framework and synthetic-interface results, not physical sensor results
 
 ## Results
 
-- 300 hardware-free unit tests pass on Python 3.10 and 3.12. The same 300 tests
+- 337 hardware-free unit tests pass on Python 3.10 and 3.12. The same 337 tests
   also pass when invoked from `/tmp`; profile discovery is anchored to test files
   and all four lab templates and all four simulator profiles are validated.
 - Ruff lint/format, local pre-commit hooks, and staged whitespace checks pass.
@@ -51,10 +51,16 @@ These are framework and synthetic-interface results, not physical sensor results
 - The smoke additionally runs the production worker observer with live loopback
   UDP and packet recording, and calls same-process receiver recovery, requiring
   the original process and resumed clouds on all three topics.
-- The combined executed-line union of units and ROS smoke covers 1614/1875
+- The combined executed-line union of units and ROS smoke covers 1659/1919
   statements (86%) **including the simulator**. `ros_probe.py` is 92% and
-  `worker.py` 71%. The hardware-free suite alone is 76% with that same scope.
+  `worker.py` 72%. The hardware-free suite alone leaves the real ROS paths outside
+  its scope; they run in the unattended smoke job.
   These are Python line measurements, not native C++ or physical-feature coverage.
+
+The model-specific baseline and restoration guards reject settings the selected
+model cannot accept, before sensor mutation. Regression tests cover unsupported
+original rates/time sources/ROI axes, invalid baseline modes and boolean numeric
+values; accepted unchanged-rate/ROI sentinels remain valid for the baseline.
 
 The ROS environment emitted rcutils error-state/type-support/parser warnings during
 the synthetic run despite all assertions passing. They were not suppressed. Retain

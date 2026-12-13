@@ -116,6 +116,20 @@ def test_nan_readback_cannot_pass():
         assert_settings({"frame_rate": float("nan")}, {"frame_rate": 10})
 
 
+@pytest.mark.parametrize(
+    "settings,original",
+    [
+        ({"frame_rate": 10.0}, {"frame_rate": 15.0}),
+        ({"time_sync": "PTP"}, {"time_sync": "GPS"}),
+        ({"horizontal_roi": 0.0}, {"horizontal_roi": 0.0, "vertical_roi": 7.0}),
+    ],
+)
+def test_model_specific_unrestorable_original_refuses_mutation(make_profile, settings, original):
+    case = Case("x", "configure", "x", settings=settings)
+    with pytest.raises(ValueError):
+        runner.restorable({"config": original}, case, make_profile())
+
+
 def test_roi_restores_pair(make_profile):
     case = Case("x", "configure", "x", settings={"horizontal_roi": 0})
     snap = {"config": dict(horizontal_roi=1, vertical_roi=2)}
@@ -126,6 +140,7 @@ def test_active_refuses_readdressing(make_profile):
     profile = make_profile()
     snap = fake_snapshot(profile)
     snap["config"]["frame_rate"] = 10
+    snap["config"].update(horizontal_roi=0.0, vertical_roi=0.0)
     with pytest.raises(ValueError, match="network"):
         runner.restorable(snap, Case("x", "active", "x"), profile)
 

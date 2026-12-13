@@ -91,6 +91,26 @@ def test_templates_are_not_one_file_copied(make_profile):
 
 
 @pytest.mark.parametrize(
+    "model,name,value",
+    [
+        ("HummingbirdD1", "return_mode", "Dual"),
+        ("FalconK", "frame_rate", 15.0),
+        ("RobinW", "time_sync", "NTP"),
+        ("RobinE1X", "time_sync", "GPS"),
+        ("FalconK", "horizontal_roi", 21.0),
+        ("FalconK", "vertical_roi", -7.0),
+        ("FalconK", "frame_rate", False),
+    ],
+)
+def test_baseline_must_satisfy_model_limits(make_profile, profile_data, model, name, value):
+    profile_data["model"] = profile_data["parameters"]["sensor_model"] = model
+    profile_data["matrix"] = {}
+    profile_data["parameters"][name] = value
+    with pytest.raises(ValueError, match=name):
+        make_profile(profile_data)
+
+
+@pytest.mark.parametrize(
     "key,value",
     [
         ("model", "EMX"),
