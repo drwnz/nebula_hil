@@ -60,6 +60,10 @@ looks broken when it is not:
 - `SeyondHwInterface::requires_direct_start_command()` excludes HummingbirdD1, so
   a D1 is never sent `start` and must stream on its own. `--require-start`
   therefore does not apply to that model.
+- `start` and `stop` are accepted on both control transports, but only HTTP
+  answers them. The driver sends them over TCP without awaiting a reply, while
+  `raw_command()` in the CLI tries HTTP on 8010 first and treats an empty body as
+  a failure, so a silent HTTP reply would send it back to a silent TCP port.
 
 ## Running it
 

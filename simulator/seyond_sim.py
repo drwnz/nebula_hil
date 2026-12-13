@@ -88,6 +88,19 @@ def layout_for(model, requested):
     return requested
 
 
+def apply_stream_command(command, st):
+    """Apply a stream-control command, reporting whether it was one.
+
+    The driver drives start/stop over TCP, but seyond_config.py prefers HTTP on
+    8010 and falls back to TCP, so both transports have to accept them.
+    """
+    head = command.split()
+    if not head or head[0] not in ("start", "stop"):
+        return False
+    st.streaming = head[0] == "start"
+    return True
+
+
 def waits_for_start(model):
     """Mirrors SeyondHwInterface::requires_direct_start_command().
 
@@ -240,6 +253,12 @@ class ControlHttp(BaseHTTPRequestHandler):
             self._reply(st.anglehv_table(), content_type="application/octet-stream")
             return
 
+        # Unlike the driver's silent TCP start/stop, the CLI requires a reply
+        # here: an empty HTTP body sends it back to TCP, which answers nothing.
+        if apply_stream_command(query, st):
+            self._reply("OK")
+            return
+
         if query.startswith("set_"):
             name, _, value = query[4:].partition("=")
             if "reject-set" in st.faults:
@@ -355,13 +374,9 @@ class ControlTcpHandler(socketserver.StreamRequestHandler):
     def dispatch(self, command, st):
         if "tcp-error-reply" in st.faults:
             return "error: simulated tcp rejection"
-        head = command.split()
-        if head[0] == "start":
-            st.streaming = True
+        if apply_stream_command(command, st):
             return None  # the driver sends start/stop without awaiting a reply
-        if head[0] == "stop":
-            st.streaming = False
-            return None
+        head = command.split()
         if head[0] in ("get_model", "get_sn", "get_version", "get_fw_version"):
             key = {
                 "get_model": "model",

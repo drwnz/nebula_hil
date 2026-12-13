@@ -7,6 +7,7 @@ import struct
 import threading
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import quote
 
 import pytest
 
@@ -166,6 +167,40 @@ def test_http_control_protocol_uses_real_loopback_requests(keepalive):
         response = connection.getresponse()
         assert response.status == 404
         response.read()
+    finally:
+        connection.close()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+        assert not thread.is_alive()
+
+
+@pytest.mark.parametrize("model", ["FalconK", "HummingbirdD1"])
+def test_http_start_and_stop_control_the_stream(model):
+    """seyond_config.py drives streaming over HTTP on 8010, not only over TCP.
+
+    raw_command() treats an empty HTTP body as a failure and falls back to the
+    control port, which stays deliberately silent for start and stop, so the
+    HTTP side has to acknowledge them explicitly.
+    """
+    sensor = state(model=model)
+    handler = type("Handler", (sim.ControlHttp,), {"state": sensor})
+    server = sim.HTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    connection = http.client.HTTPConnection(*server.server_address, timeout=2)
+    try:
+        for command, streaming in [
+            ("stop", False),
+            ("start", True),
+            ("stop", False),
+            ("start direct 2371", True),
+        ]:
+            connection.request("GET", "/command/?" + quote(command, safe=""))
+            response = connection.getresponse()
+            assert response.status == 200
+            assert response.read() == b"OK"
+            assert sensor.streaming is streaming
     finally:
         connection.close()
         server.shutdown()
