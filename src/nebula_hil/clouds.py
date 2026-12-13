@@ -18,10 +18,6 @@ INTENSITY_MAX = 255
 #: sensor really fired 4.29 s into the frame.
 POINT_TIME_CLAMP_NS = 0xFFFFFFFF
 
-#: Angle contracts differ per topic. seyond_points publishes the native radian
-#: contract; aw_points_ex deliberately republishes azimuth in centidegrees.
-LAYOUTS = ("native", "basic", "extended")
-
 
 def column(cloud, field, data, endian):
     """One scalar field as a strided view; no per-point Python during a soak."""

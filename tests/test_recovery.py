@@ -79,6 +79,8 @@ def test_worker_recovery_observes_all_outputs(make_profile, tmp_path, monkeypatc
 
     class Probe:
         counts = dict.fromkeys(ros_probe.TOPIC_LAYOUTS, 3)
+        # The real predicate, so the stub still proves every topic is awaited.
+        publishing_all = ros_probe.RosProbe.publishing_all
 
         def __init__(self, *args):
             pass

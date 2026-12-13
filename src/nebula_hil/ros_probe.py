@@ -14,7 +14,9 @@ import yaml
 from .capture import Capture
 from .clouds import combine, digest, measure, validate
 
-#: Each published topic carries its own field layout and angle contract.
+#: Each published topic carries its own field layout and angle contract:
+#: seyond_points publishes the native radian contract, while aw_points_ex
+#: deliberately republishes azimuth in centidegrees.
 TOPIC_LAYOUTS = {"seyond_points": "native", "aw_points": "basic", "aw_points_ex": "extended"}
 
 
@@ -79,9 +81,7 @@ class RosProbe:
         self.process = None
         self.log_thread = None
         self.capture = (
-            Capture(self.directory / "packets.cdr", int(profile.limits["capture_mb"] * 1024**2))
-            if capture
-            else None
+            Capture(self.directory / "packets.cdr", profile.capture_bytes) if capture else None
         )
         self.packet_sub = self.node.create_subscription(
             NebulaPackets,
@@ -106,7 +106,7 @@ class RosProbe:
         from rclpy.qos import qos_profile_sensor_data
         from sensor_msgs.msg import PointCloud2
 
-        for name in ("seyond_points", "aw_points", "aw_points_ex"):
+        for name in TOPIC_LAYOUTS:
             self.cloud_subs.append(
                 self.node.create_subscription(
                     PointCloud2,
@@ -273,10 +273,7 @@ class RosProbe:
                 raise AssertionError("Driver recovery replaced or lost the ROS process")
             # Only post-service clouds count as evidence that publication resumed.
             self.reset_measurement()
-            self.until(
-                lambda: all(self.counts.get(topic, 0) > 0 for topic in TOPIC_LAYOUTS),
-                self.profile.limits["recovery_s"],
-            )
+            self.until(self.publishing_all, self.profile.limits["recovery_s"])
             return {"pid": pid, "message": response.message}
         finally:
             self.node.destroy_client(client)
@@ -307,7 +304,7 @@ class RosProbe:
             raise AssertionError("ROS process tree exceeded RSS budget")
 
     def assert_stream(self, *, diagnostics=True):
-        for topic in ("seyond_points", "aw_points", "aw_points_ex"):
+        for topic in TOPIC_LAYOUTS:
             count = self.counts.get(topic, 0)
             if count < self.profile.limits["min_clouds"]:
                 raise AssertionError(f"Insufficient {topic} clouds: {count}")
@@ -374,6 +371,10 @@ class RosProbe:
                 "Active setup did not confirm the receive endpoint with the sensor: "
                 f"{self.diag['control_plane']!r}"
             )
+
+    def publishing_all(self):
+        """True once every published cloud topic has produced at least one cloud."""
+        return all(self.counts.get(topic, 0) > 0 for topic in TOPIC_LAYOUTS)
 
     def rate(self, topic):
         count = self.counts.get(topic, 0)

@@ -207,6 +207,11 @@ class Profile:
         return self.data["limits"]
 
     @property
+    def capture_bytes(self):
+        """The capture read and write budget in bytes, from the declared capture_mb."""
+        return int(self.limits["capture_mb"] * 1024**2)
+
+    @property
     def ranges(self):
         return self.data["ranges"]
 

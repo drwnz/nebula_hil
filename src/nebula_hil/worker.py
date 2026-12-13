@@ -91,7 +91,7 @@ def decode(profile, capture, *, batch_size=1, serialized=False):
             results.append(digest(item.pointcloud))
         pending.clear()
 
-    for data in records(capture, int(profile.limits["capture_mb"] * 1024**2)):
+    for data in records(capture, profile.capture_bytes):
         message = deserialize_message(data, NebulaPackets)
         for packet in message.packets:
             pending.append(packet)
@@ -137,12 +137,7 @@ def observe(
             if probe.counts:
                 raise AssertionError("Unexpected clouds before subscription")
             probe.subscribe_clouds()
-        probe.until(
-            lambda: all(
-                probe.counts.get(t, 0) > 0 for t in ("seyond_points", "aw_points", "aw_points_ex")
-            ),
-            profile.limits["discovery_s"],
-        )
+        probe.until(probe.publishing_all, profile.limits["discovery_s"])
         if probe.params.get("time_sync") == "PTP":
             probe.until(
                 lambda: flag(probe.diag, "ptp_locked") is True, profile.limits["recovery_s"]
@@ -179,7 +174,7 @@ def replay(profile, directory, capture):
             profile.limits["discovery_s"],
         )
         probe.spin(1)
-        for data in records(capture, int(profile.limits["capture_mb"] * 1024**2)):
+        for data in records(capture, profile.capture_bytes):
             probe.publisher.publish(deserialize_message(data, NebulaPackets))
             probe.spin(0.1)
         probe.until(
@@ -341,13 +336,7 @@ def execute(profile, directory, request):
         from .ros_probe import RosProbe
 
         with RosProbe(profile, directory) as probe:
-            probe.until(
-                lambda: all(
-                    probe.counts.get(t, 0) > 0
-                    for t in ("seyond_points", "aw_points", "aw_points_ex")
-                ),
-                profile.limits["discovery_s"],
-            )
+            probe.until(probe.publishing_all, profile.limits["discovery_s"])
             recovery = probe.recover()
             probe.spin(profile.limits["observe_s"])
             probe.assert_stream()
@@ -427,7 +416,7 @@ def execute(profile, directory, request):
             from rclpy.serialization import deserialize_message
 
             count = 0
-            for data in records(capture, int(profile.limits["capture_mb"] * 1024**2)):
+            for data in records(capture, profile.capture_bytes):
                 result = decoder.decode(deserialize_message(data, NebulaPackets))
                 if result.errors:
                     raise AssertionError("Downloaded calibration rejected recorded packets")
