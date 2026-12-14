@@ -38,7 +38,6 @@ def simulator_contract(root, base):
         ("FalconK", "sphere"),
         ("RobinW", "sphere"),
         ("RobinW", "compact"),
-        ("RobinE1X", "sphere"),
         ("RobinE1X", "compact"),
         ("HummingbirdD1", "compact"),
     ]

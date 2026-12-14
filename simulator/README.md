@@ -27,18 +27,22 @@ calibration or firmware behavior.
 
 ## Coverage
 
-All four models the driver supports, and all four of its parse paths:
+All four models the driver supports, with the packet layouts the vendor SDK
+converts for each:
 
 | Model | Layout | Item type | Decoder path | Calibration |
 | ----- | ------ | --------- | ------------ | ----------- |
 | FalconK | sphere | 1 | `parse_falcon_k` | compiled-in tables |
-| RobinW | sphere | 7 | `parse_robin_w_e1x` | none required |
-| RobinW | compact | 13 | `parse_robin_compact` | anglehv table required |
-| RobinE1X | sphere | 5 | `parse_robin_w_e1x` | none required |
-| RobinE1X | compact | 19 | `parse_robin_compact` | anglehv table required |
+| RobinW | sphere | 7 | `parse_robin_w_sphere` | none required |
+| RobinW | compact | 13 | `parse_robin_compact` | 6-set anglehv table required |
+| RobinE1X | compact | 16 | `parse_robin_compact` | 12-set anglehv table required |
 | HummingbirdD1 | compact | 22 | `parse_hummingbird_d1` | anglehv table required |
 
-FalconK has no compact layout and HummingbirdD1 has no enhanced one, so
+FalconK packets use the protocol 1 short header; the others use the full header.
+The Robin E1X is the vendor's Robin Elite: its scan ids 12-23 are inset lines,
+published as lines 96-191.
+
+FalconK has no compact layout and RobinE1X and HummingbirdD1 have no enhanced one, so
 `--layout` is clamped to whichever the model actually supports rather than
 emitting packets the decoder is right to reject.
 

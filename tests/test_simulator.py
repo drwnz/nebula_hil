@@ -67,7 +67,6 @@ def test_point_bit_packing_matches_native_wire_goldens():
         ("FalconK", "sphere"),
         ("RobinW", "sphere"),
         ("RobinW", "compact"),
-        ("RobinE1X", "sphere"),
         ("RobinE1X", "compact"),
         ("HummingbirdD1", "compact"),
     ],

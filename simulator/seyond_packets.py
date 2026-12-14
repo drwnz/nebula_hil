@@ -12,10 +12,14 @@ MAGIC = 0x176A
 
 # Item type codes (seyond_decoder.cpp)
 ITEM_SPHERE = 1  # FalconK
-ITEM_ROBINE_SPHERE = 5
 ITEM_ROBINW_SPHERE = 7
 ITEM_ROBINW_COMPACT = 13
+ITEM_ROBINELITE_COMPACT = 16  # Robin E1X, the vendor's Robin Elite
 ITEM_ROBINE2X_COMPACT = 19
+
+#: Protocol major versions: 1 carries the short (Falcon) header, later ones the full header.
+PROTOCOL_V1 = 1
+PROTOCOL_CURRENT = 4
 ITEM_HUMMINGBIRD_COMPACT = 22
 
 SIZEOF_COMMON = 26
@@ -88,10 +92,24 @@ def pack_bits(fields, total_bits):
     return acc.to_bytes(total_bits // 8, "little")
 
 
-def common_header(size, ts_start_us, *, sync_type=0, lidar_type=0, status=0, mode=0, seq=0):
-    """SeyondPacketCommon; checksum is zero here and patched in by finalise()."""
+def common_header(
+    size,
+    ts_start_us,
+    *,
+    sync_type=0,
+    lidar_type=0,
+    status=0,
+    mode=0,
+    seq=0,
+    major=PROTOCOL_CURRENT,
+):
+    """SeyondPacketCommon; checksum is zero here and patched in by finalise().
+
+    The decoder sizes the data header from ``major``: protocol 1 means the short
+    header, any later version the full one.
+    """
     out = struct.pack(
-        "<HBBHII", MAGIC, 0, 0, seq & 0xFFFF, 0, size
+        "<HBBHII", MAGIC, major, 0, seq & 0xFFFF, 0, size
     )  # magic, major, minor, fw_seq, checksum, size
     out += struct.pack("<BB", (0 & 0x0F) | ((sync_type & 0x0F) << 4), lidar_type)
     out += struct.pack("<d", ts_start_us)

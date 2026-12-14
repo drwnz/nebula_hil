@@ -45,7 +45,7 @@ receive: {}
 ranges:
   # Robin E1X Plus user manual: detection range 1 - 300 m (220 m at 10%).
   max_distance_m: 300.0
-  # The Robin E1X channel mapping table publishes physical channels 0..95.
+  # The Robin E1X maps 96 primary lines (0..95) and 96 inset lines (96..191).
   channels: 192
   # Points carry a scan-relative timestamp; one frame at 10 Hz, with margin.
   max_point_time_s: 0.2

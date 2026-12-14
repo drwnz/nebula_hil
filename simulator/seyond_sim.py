@@ -53,13 +53,14 @@ MODELS = {
     },
     "RobinE1X": {
         "falcon": False,
-        "sphere": sp.ITEM_ROBINE_SPHERE,
-        "sphere_sizes": (sp.SIZEOF_EN_BLOCK, sp.SIZEOF_EN_BLOCK_DUAL),
-        "compact": sp.ITEM_ROBINE2X_COMPACT,
+        # The Robin E1X is the vendor's Robin Elite: it streams compact items only,
+        # with a 12-set angle table. Scan ids 12-23 are its interleaved inset lines.
+        "sphere": None,
+        "sphere_sizes": None,
+        "compact": sp.ITEM_ROBINELITE_COMPACT,
         "scan_ids": 24,
         "compact_scan_ids": 24,
-        # E1X gates on the larger E2X table, so that is what must be served.
-        "anglehv": {"sets": 24, "packet_type": sp.ANGLEHV_TYPE_ROBINE2X},
+        "anglehv": {"sets": 12, "packet_type": sp.ANGLEHV_TYPE_ROBINE1X},
         # The SDK names no letter for Robin E1X Plus. "?" stands in, so tooling
         # meets an unrecognised letter here exactly as it would on the real
         # part, instead of one this simulator made up and then rewarded.
@@ -530,7 +531,9 @@ def build_frame(st, frame_index, blocks_per_packet=20, packets_per_frame=4):
                 for channel in range(channels):
                     body += emit(*scale(step, channel, second), second)
 
-        header = sp.common_header(0, now_us, seq=frame_index) + sp.data_packet_header(
+        # The Falcon's short header is protocol 1; the decoder sizes headers by version.
+        major = sp.PROTOCOL_V1 if spec["falcon"] else sp.PROTOCOL_CURRENT
+        header = sp.common_header(0, now_us, seq=frame_index, major=major) + sp.data_packet_header(
             falcon=spec["falcon"],
             idx=frame_index,
             sub_idx=packet_index,
