@@ -94,7 +94,7 @@ your bench can demonstrate under `bench:`:
 
 | Flag | Enables |
 | ---- | ------- |
-| `multi_return` | `Dual` and `StrongestFurthest` must produce their own return type, not just first returns |
+| `multi_return` | `Dual` and `StrongestFurthest` must produce their own return type, not just first returns; only then does an all-strongest `Single` stream count as proof |
 | `varied_reflectance` | A constant intensity under `Intensity` or `Reflectivity` becomes a failure |
 | `roi_steering` | The point-density centre must track the configured ROI |
 | `host_traceable_clock` | Sensor-stamped clouds must stay within `max_clock_skew_s` of this host |

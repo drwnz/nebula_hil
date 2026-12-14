@@ -43,7 +43,7 @@ def run(params=None, bench=None, effect=None, rate=10.0, skew=0.0, limits=None, 
 
 
 def test_a_stream_matching_the_settings_passes():
-    evidence = run()
+    evidence = run(bench={"multi_return": True})
     assert "return_mode" in evidence["proven"]
     assert "intensity_variation" in evidence["proven"]
     assert "reflectance_mode" in evidence["unproven"]
@@ -71,7 +71,15 @@ def test_a_return_type_no_other_mode_emits_fails(mode, foreign):
 
 
 def test_single_return_is_proved_by_the_absence_of_the_others():
-    assert "single strongest" in run()["proven"]["return_mode"]
+    evidence = run(bench={"multi_return": True})
+    assert "single strongest" in evidence["proven"]["return_mode"]
+
+
+def test_single_return_without_second_echoes_is_only_accepted():
+    """A sensor stuck in Dual emits only STRONGEST in a scene with no second echo."""
+    evidence = run({"return_mode": "Single"}, effect={"return_types": {3}})
+    assert "return_mode" not in evidence["proven"]
+    assert "bench.multi_return" in evidence["unproven"]["return_mode"]
 
 
 @pytest.mark.parametrize("mode, proof", [("Dual", 8), ("StrongestFurthest", 1)])

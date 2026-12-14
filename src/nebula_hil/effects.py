@@ -87,7 +87,20 @@ def check_return_mode(params, bench, effect, evidence):
         )
     proof = RETURN_MODE_PROOF[mode] & observed
     if mode == "Single":
-        evidence.prove("return_mode", "Every point is a single strongest return")
+        # A multi-return mode also emits only STRONGEST when nothing returns a
+        # second echo, so Single is shown only by a scene that would produce one.
+        if bench["multi_return"]:
+            evidence.prove(
+                "return_mode",
+                "Every point is a single strongest return, on a bench with second echoes",
+            )
+        else:
+            evidence.skip(
+                "return_mode",
+                "Only strongest returns, which a multi-return mode also emits when "
+                "the scene has no second echo; set bench.multi_return once the bench "
+                "has a target that reliably produces a second return",
+            )
     elif proof:
         evidence.prove("return_mode", f"Observed {sorted(proof)} returns")
     elif bench["multi_return"]:

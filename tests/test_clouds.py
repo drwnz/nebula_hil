@@ -299,8 +299,8 @@ def test_effects_are_checked_against_the_profile_and_the_measured_stream():
         params={"return_mode": "Single", "frame_rate": 2.0, "use_sensor_time": False},
     )
     probe.profile.bench = dict.fromkeys(
-        ("multi_return", "varied_reflectance", "roi_steering", "host_traceable_clock"), False
-    )
+        ("varied_reflectance", "roi_steering", "host_traceable_clock"), False
+    ) | {"multi_return": True}
     probe.profile.ranges = {"max_distance_m": 500.0}
     probe.max_skew_s = 0.0
     probe.effect = {}
