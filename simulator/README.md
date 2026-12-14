@@ -36,7 +36,7 @@ converts for each:
 | RobinW | sphere | 7 | `parse_robin_w_sphere` | none required |
 | RobinW | compact | 13 | `parse_robin_compact` | 6-set anglehv table required |
 | RobinE1X | compact | 16 | `parse_robin_compact` | 12-set anglehv table required |
-| HummingbirdD1 | compact | 22 | `parse_hummingbird_d1` | anglehv table required |
+| HummingbirdD1 | compact | 22 | `parse_hummingbird_d1` | 192 x 256 anglehv table required |
 
 FalconK packets use the protocol 1 short header; the others use the full header.
 The Robin E1X is the vendor's Robin Elite: its scan ids 12-23 are inset lines,

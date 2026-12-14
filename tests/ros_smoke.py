@@ -104,7 +104,9 @@ def main():
             directory.mkdir()
             data = yaml.safe_load((base / f"profiles/{model}.example.yaml").read_text())
             data["parameters"].update(sensor_ip="127.0.0.1", host_ip="127.0.0.1")
-            if model == "HummingbirdD1":
+            # Compact-only models need an angle table; a zeroed Hummingbird-sized table also
+            # covers the Robin E1X's smaller 12-set one.
+            if model in ("RobinE1X", "HummingbirdD1"):
                 calibration = directory / "synthetic-table.bin"
                 calibration.write_bytes(bytes(10 + 192 * 256 * 4))
                 data["parameters"]["calibration_file"] = str(calibration)
