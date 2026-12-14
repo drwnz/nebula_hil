@@ -7,6 +7,8 @@ name = "nebula-hil"
 version = "0.1.0"
 description = "Opt-in Seyond hardware acceptance and stress tests for Nebula"
 requires-python = ">=3.10"
+# fcntl locks, /proc RSS sampling and process-group signals are Linux-only.
+classifiers = ["Operating System :: POSIX :: Linux"]
 dependencies = ["PyYAML>=6"]
 
 [project.optional-dependencies]
