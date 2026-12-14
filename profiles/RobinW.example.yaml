@@ -12,7 +12,7 @@ parameters:
   sensor_ip: 192.0.2.10
   host_ip: 192.0.2.100
   netmask: 255.255.255.0
-  gateway: 0.0.0.0
+  gateway: ""  # empty keeps the sensor's own gateway
   udp_port: 8010
   udp_message_port: 8010
   udp_status_port: 8010
