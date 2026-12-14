@@ -269,9 +269,10 @@ Keep artifacts private if serials, addresses, topology, or command arguments are
 sensitive. Do not put credentials in hook argv lists.
 
 Exit `0`: no selected tests failed (inspect blocked coverage); `1`: failure or
-preflight error; `2`: blocked coverage with `--require-all`. An incomplete selected
-campaign is labelled `partial`, never `passed`. Unexpected SIGTERM is handled as
-interruption with cleanup. SIGKILL, power loss, and a crashed host cannot run
+harness error (`harness.preflight` or `harness.run` in the report); `2`: blocked
+coverage with `--require-all`. An incomplete selected campaign is labelled
+`partial`, never `passed`, and a case that never returned is `failed`. Unexpected
+SIGTERM is handled as interruption with cleanup. SIGKILL, power loss, and a crashed host cannot run
 cleanup; use the recorded restore settings and your lab's independent recovery path.
 
 ## Test This Framework Without Hardware

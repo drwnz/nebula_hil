@@ -163,6 +163,8 @@ def execute(profile, args):
     deadline = time.monotonic() + args.max_run_s
     fatal = ""
     baseline_ok = False
+    # Names whatever escapes the per-case handling: identity checks, then the run itself.
+    stage = "harness.preflight"
     with sensor_lock(profile.parameters["sensor_ip"]):
         try:
             identity = invoke(profile, output / "identity", "snapshot")
@@ -173,6 +175,7 @@ def execute(profile, args):
                 raise RuntimeError(
                     f"Wrong sensor: expected serial {expected_serial!r}, got {actual_serial!r}"
                 )
+            stage = "harness.run"
             for case in selected:
                 reason = blocked_reason(
                     case,
@@ -182,11 +185,12 @@ def execute(profile, args):
                     baseline_ok=baseline_ok,
                     capture_ok=capture_ok,
                 )
+                # A case is failed until its operation returns; nothing is passed by default.
                 row = dict(
                     name=case.name,
                     feature=case.feature,
-                    status="blocked" if reason else "passed",
-                    reason=reason,
+                    status="blocked" if reason else "failed",
+                    reason=reason or "Did not complete",
                 )
                 results.append(row)
                 if reason:
@@ -230,6 +234,7 @@ def execute(profile, args):
                         overrides=case.overrides,
                         fault=case.fault,
                     )
+                    row.update(status="passed", reason="")
                 except (Exception, KeyboardInterrupt) as error:
                     row.update(status="failed", reason=f"{type(error).__name__}: {error}")
                     if isinstance(error, KeyboardInterrupt):
@@ -272,7 +277,7 @@ def execute(profile, args):
         except (Exception, KeyboardInterrupt) as error:
             results.append(
                 dict(
-                    name="harness.preflight",
+                    name=stage,
                     status="failed",
                     reason=f"{type(error).__name__}: {error}",
                 )

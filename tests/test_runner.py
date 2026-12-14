@@ -447,3 +447,50 @@ def test_restore_failure_is_fatal_for_every_later_admitted_case(
     for name in ("config.return_mode.Dual", "config.return_mode.StrongestFurthest"):
         assert cases[name]["status"] == "blocked"
         assert "Restoration failed" in cases[name]["reason"]
+
+
+def test_a_case_that_never_returns_is_not_reported_passed(
+    make_profile, profile_data, tmp_path, monkeypatch
+):
+    calls = []
+
+    def invoke(profile, directory, operation, **options):
+        calls.append(operation)
+        if operation == "configure":
+            raise SystemExit("worker torn down")
+        if operation == "snapshot":
+            return fake_snapshot(profile)
+        return {}
+
+    with pytest.raises(SystemExit):
+        run_config_cases(make_profile, profile_data, tmp_path, monkeypatch, invoke)
+    report = json.loads(next((tmp_path / "out").glob("*/report.json")).read_text())
+    single = next(c for c in report["cases"] if c["name"] == "config.return_mode.Single")
+    assert single["status"] == "failed"
+    assert calls[-1] == "restore"
+
+
+@pytest.mark.parametrize("stage", ["harness.preflight", "harness.run"])
+def test_harness_errors_are_labelled_by_the_stage_they_escaped(
+    make_profile, profile_data, tmp_path, monkeypatch, stage
+):
+    profile_data["expected_serial"] = "SERIAL"
+    reports = []
+
+    def write(directory, results, metadata):
+        reports.append([dict(item) for item in results])
+        if stage == "harness.run" and len(reports) == 1:
+            raise OSError("disk full")  # Escapes the case loop after the case ran.
+        return {"counts": {"failed": 1, "blocked": 0}}
+
+    def invoke(profile, directory, operation, **options):
+        if stage == "harness.preflight":
+            raise RuntimeError("no answer")
+        return fake_snapshot(profile)
+
+    monkeypatch.setattr(runner, "invoke", invoke)
+    monkeypatch.setattr(runner, "write", write)
+    monkeypatch.setattr(runner.subprocess, "check_output", lambda *a, **k: "commit")
+    args = arguments(tmp_path, select=["ros.passive"], allow_control=False)
+    assert runner.execute(make_profile(profile_data), args) == 1
+    assert reports[-1][-1]["name"] == stage
