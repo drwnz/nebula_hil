@@ -74,6 +74,7 @@ jobs:
         run: |
           source /opt/ros/humble/setup.bash
           source nebula/install/setup.bash
+          export NEBULA_SOURCE="$PWD/nebula"
           cd harness
           export PYTHONPATH="$PWD/src:${PYTHONPATH:-}"
           export COVERAGE_FILE="$PWD/ros-coverage"

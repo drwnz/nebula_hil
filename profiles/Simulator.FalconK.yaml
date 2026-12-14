@@ -3,7 +3,8 @@
 # simulator/README.md for the matching simulator command line.
 model: FalconK
 expected_serial: SIM0123456789
-nebula_source: /home/drwnz/nebula_dev/nebula_seyond_stack
+# The Nebula checkout under test. `~` and `$VARS` are expanded when loaded.
+nebula_source: ${NEBULA_SOURCE}
 python: /usr/bin/python3
 ros_domain_id: 77
 # Accept the zero-copy build as well by pointing this at an Agnocast-enabled install.

@@ -7,6 +7,13 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
+@pytest.fixture(autouse=True)
+def nebula_source(monkeypatch):
+    """Committed profiles take the Nebula checkout from the environment."""
+    monkeypatch.setenv("NEBULA_SOURCE", "/opt/nebula-under-test")
+    return "/opt/nebula-under-test"
+
+
 @pytest.fixture
 def profile_data():
     path = Path(__file__).resolve().parents[1] / "profiles/FalconK.example.yaml"

@@ -1,7 +1,8 @@
 # Template only. Replace addresses/serial and approve capabilities for your firmware.
 model: FalconK
 expected_serial: REPLACE_WITH_DEVICE_SERIAL
-nebula_source: /home/drwnz/nebula_dev/nebula_seyond_stack
+# The Nebula checkout under test. `~` and `$VARS` are expanded when loaded.
+nebula_source: ${NEBULA_SOURCE}
 python: /usr/bin/python3
 ros_domain_id: 70
 # Accept the zero-copy build as well by pointing this at an Agnocast-enabled install.

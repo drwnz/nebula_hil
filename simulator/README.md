@@ -100,8 +100,9 @@ PTP needs a grandmaster, so it is reported blocked rather than failed.
 
 Compact models need a calibration table on disk, because the framework's passive
 baseline runs with `setup_sensor: false` and the driver therefore never fetches
-one. Generate it once per model; the profiles already point at these paths, and
-`simulator/generated/` is git-ignored:
+one. Generate it once per model from the repository root; the profiles already
+point at these paths, relative to `profiles/`, and `simulator/generated/` is
+git-ignored. Export `NEBULA_SOURCE` as described in the main README first:
 
 ```bash
 for m in RobinW RobinE1X HummingbirdD1; do

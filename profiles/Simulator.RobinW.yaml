@@ -3,7 +3,8 @@
 # simulator/README.md for the matching simulator command line.
 model: RobinW
 expected_serial: SIM0123456789
-nebula_source: /home/drwnz/nebula_dev/nebula_seyond_stack
+# The Nebula checkout under test. `~` and `$VARS` are expanded when loaded.
+nebula_source: ${NEBULA_SOURCE}
 python: /usr/bin/python3
 ros_domain_id: 78
 # Accept the zero-copy build as well by pointing this at an Agnocast-enabled install.
@@ -30,7 +31,8 @@ parameters:
   # Compact layouts are rejected without this. Regenerate with:
   #   python3 simulator/seyond_sim.py --model RobinW \
   #     --dump-anglehv simulator/generated/RobinW.anglehv.bin --dump-only
-  calibration_file: /home/drwnz/nebula_dev/nebula_hil/simulator/generated/RobinW.anglehv.bin
+  # Relative paths are resolved from this profile's folder.
+  calibration_file: ../simulator/generated/RobinW.anglehv.bin
 # Alternative receive paths. Each needs the sensor already sending that way:
 # multicast requires the LiDAR's PCS_ENV UDP_IP set to the multicast group, which
 # this framework deliberately cannot change. Omit a value to report it as blocked.

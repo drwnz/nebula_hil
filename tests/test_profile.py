@@ -116,6 +116,8 @@ def test_baseline_must_satisfy_model_limits(make_profile, profile_data, model, n
         ("model", "EMX"),
         ("python", "python3"),
         ("nebula_source", "../nebula"),
+        ("nebula_source", "${NEBULA_HIL_UNSET_VARIABLE}/nebula"),
+        ("nebula_source", ""),
         ("ros_domain_id", 102),
         ("ros_domain_id", True),
         ("expected_serial", 123),
@@ -299,9 +301,39 @@ def test_template_ranges_differ_per_model():
 
 
 @pytest.mark.parametrize("model", ["FalconK", "RobinW", "RobinE1X", "HummingbirdD1"])
-def test_simulator_profiles_validate(model):
+def test_simulator_profiles_validate(model, nebula_source):
     root = Path(__file__).resolve().parents[1]
     profile = Profile.load(root / "profiles" / f"Simulator.{model}.yaml")
     assert profile.data["model"] == model
+    assert profile.data["nebula_source"] == nebula_source
+    calibration = profile.parameters["calibration_file"]
+    if calibration:
+        # Exactly where simulator/README.md tells the reader to generate it.
+        assert Path(calibration).resolve() == (
+            root / "simulator" / "generated" / f"{model}.anglehv.bin"
+        )
     assert profile.parameters["sensor_ip"] == "127.0.0.1"
     assert profile.parameters["setup_sensor"] is False
+
+
+def test_paths_expand_home_and_environment(make_profile, profile_data, monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("NEBULA_HIL_TABLES", str(tmp_path / "tables"))
+    profile_data["nebula_source"] = "~/src/nebula"
+    profile_data["parameters"]["calibration_file"] = "$NEBULA_HIL_TABLES/a.bin"
+    profile = make_profile(profile_data)
+    assert profile.data["nebula_source"] == str(tmp_path / "home/src/nebula")
+    assert profile.parameters["calibration_file"] == str(tmp_path / "tables/a.bin")
+
+
+def test_relative_calibration_is_taken_from_the_profile_folder(make_profile, profile_data):
+    profile_data["parameters"]["calibration_file"] = "tables/a.bin"
+    profile = make_profile(profile_data)
+    assert profile.parameters["calibration_file"] == str(profile.path.parent / "tables/a.bin")
+
+
+@pytest.mark.parametrize("value", [3, "$NEBULA_HIL_UNSET_VARIABLE/a.bin"])
+def test_unusable_calibration_path_is_refused(make_profile, profile_data, value):
+    profile_data["parameters"]["calibration_file"] = value
+    with pytest.raises(ValueError, match="calibration_file"):
+        make_profile(profile_data)

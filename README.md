@@ -37,15 +37,19 @@ firmware combination, including independent echo/geometry/timing/network oracles
 ## Install and Prepare
 
 Use the final native stack branch `feat/seyond-python`. Build both the ROS driver
-and Python adapters, then source the built installation and ROS distro. For the
-current local validation installation:
+and Python adapters, then source the built installation and ROS distro. Profiles
+take the Nebula checkout from `NEBULA_SOURCE`; adjust the placeholder paths:
 
 ```bash
 source /opt/ros/humble/setup.bash
-source /home/drwnz/nebula_dev/PR_summaries/validation-20261212/install-seyond/setup.bash
-cd /home/drwnz/nebula_dev/nebula_hil
+source /path/to/nebula/install/setup.bash
+export NEBULA_SOURCE=/path/to/nebula
+cd /path/to/nebula_hil
 export PYTHONPATH="$PWD/src:${PYTHONPATH:-}"
 ```
+
+Profile paths expand `~` and `$VARS` when loaded; a relative `calibration_file` is
+resolved from the profile's own folder.
 
 The runner needs Python 3.10+ and PyYAML. For an installed command, use a virtual
 environment and `pip install -e '.[test,dev]'`. The profile's `python` **must** be the
@@ -284,8 +288,7 @@ with the development environment activated, run `pre-commit run --all-files`.
 For explicit synthetic checks against built ROS/Python interfaces:
 
 ```bash
-ROS_DOMAIN_ID=74 python3 tests/ros_smoke.py \
-  --fixtures-dir /home/drwnz/nebula_dev/PR_summaries/validation-20261212/build-seyond/nebula_py
+ROS_DOMAIN_ID=74 python3 tests/ros_smoke.py --fixtures-dir /path/to/nebula/build/nebula_py
 ```
 
 That command only sends synthetic UDP to loopback, runs topic replay for all four

@@ -2,6 +2,7 @@
 
 import ipaddress
 import math
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -91,6 +92,25 @@ def validate_setting(name, value, model=None):
             raise ValueError(f"{model} moves {name} {bound:g} degrees either way, not {value:g}")
 
 
+def expand_path(value, name, base=None):
+    """Expand `~` and `$VARS`, so committed profiles name no one's home directory.
+
+    A path left relative is taken from `base`, the profile's folder; without a
+    base it is refused, so nothing silently depends on the working directory.
+    """
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{name} must be a nonempty path")
+    expanded = os.path.expanduser(os.path.expandvars(value))
+    if "$" in expanded:
+        raise ValueError(f"{name}: an environment variable in {value!r} is not set")
+    path = Path(expanded)
+    if path.is_absolute():
+        return str(path)
+    if base is None:
+        raise ValueError(f"{name} must be an absolute path")
+    return str(base / path)
+
+
 def positive(value, name):
     # bool is an int subclass, so it must be rejected before the numeric checks.
     numeric = isinstance(value, (float, int)) and not isinstance(value, bool)
@@ -131,14 +151,18 @@ class Profile:
         if data.get("model") not in MODELS:
             raise ValueError(f"model must be one of {sorted(MODELS)}")
         for name in ("nebula_source", "python"):
-            if not isinstance(data.get(name), str) or not Path(data[name]).is_absolute():
-                raise ValueError(f"{name} must be an absolute path")
+            data[name] = expand_path(data.get(name), name)
         serial = data.get("expected_serial", "")
         if not isinstance(serial, str):
             raise ValueError("expected_serial must be a string")
         params = data.get("parameters")
         if not isinstance(params, dict):
             raise ValueError("parameters must be a mapping")
+        calibration = params.get("calibration_file", "")
+        if not isinstance(calibration, str):
+            raise ValueError("calibration_file must be a path string")
+        if calibration:
+            params["calibration_file"] = expand_path(calibration, "calibration_file", path.parent)
         if params.get("sensor_model") != data["model"]:
             raise ValueError("model and parameters.sensor_model must match")
         for name in ("sensor_ip", "host_ip"):
