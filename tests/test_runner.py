@@ -370,3 +370,80 @@ def test_worker_interrupt_grace_outlasts_its_nested_cleanup(make_profile, tmp_pa
     # Interrupted hook, restore hook that times out, then the driver's own session.
     worst = STOP_S + profile.limits["command_s"] + STOP_S + CLOSE_S
     assert captured["grace"] > worst
+
+
+def run_config_cases(make_profile, profile_data, tmp_path, monkeypatch, invoke, via_main=False):
+    profile_data["expected_serial"] = "SERIAL"
+    monkeypatch.setattr(runner, "invoke", invoke)
+    monkeypatch.setattr(runner.subprocess, "check_output", lambda *a, **k: "commit")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    profile = make_profile(profile_data)
+    select = ["ros.passive", "config.return_mode.*"]
+    if via_main:
+        argv = ["run", "--profile", str(profile.path), "--execute", "--allow-control"]
+        argv += ["--allow-disruption"]
+        argv += ["--confirm-serial", "SERIAL", "--output", str(tmp_path / "out")]
+        for pattern in select:
+            argv += ["--select", pattern]
+        code = runner.main(argv)
+    else:
+        code = runner.execute(profile, arguments(tmp_path, select=select))
+    report = json.loads(next((tmp_path / "out").glob("*/report.json")).read_text())
+    return code, {item["name"]: item for item in report["cases"]}
+
+
+@pytest.mark.parametrize("via_main", [False, True], ids=["KeyboardInterrupt", "SIGTERM"])
+def test_interrupted_mutation_still_restores_and_blocks_the_rest(
+    make_profile, profile_data, tmp_path, monkeypatch, via_main
+):
+    import os
+    import signal
+
+    calls = []
+
+    def invoke(profile, directory, operation, **options):
+        calls.append(operation)
+        if operation == "configure":
+            if via_main:
+                # runner.main turns SIGTERM into the same interrupt as Ctrl-C.
+                os.kill(os.getpid(), signal.SIGTERM)
+            raise KeyboardInterrupt
+        if operation == "snapshot":
+            return fake_snapshot(profile)
+        return {}
+
+    code, cases = run_config_cases(
+        make_profile, profile_data, tmp_path, monkeypatch, invoke, via_main
+    )
+    assert code == 1
+    assert calls.count("configure") == 1
+    assert calls[calls.index("configure") + 1] == "restore"
+    assert cases["config.return_mode.Single"]["status"] == "failed"
+    for name in ("config.return_mode.Dual", "config.return_mode.StrongestFurthest"):
+        assert cases[name]["status"] == "blocked"
+        assert cases[name]["reason"] == "Operator interrupted the run"
+
+
+def test_restore_failure_is_fatal_for_every_later_admitted_case(
+    make_profile, profile_data, tmp_path, monkeypatch
+):
+    calls = []
+
+    def invoke(profile, directory, operation, **options):
+        calls.append(operation)
+        if operation == "restore":
+            raise RuntimeError("sensor refused the original return mode")
+        if operation == "snapshot":
+            return fake_snapshot(profile)
+        return {}
+
+    code, cases = run_config_cases(make_profile, profile_data, tmp_path, monkeypatch, invoke)
+    assert code == 1
+    # The configure itself succeeded; the failed restore alone must fail the case.
+    single = cases["config.return_mode.Single"]
+    assert single["status"] == "failed"
+    assert "RESTORATION FAILED" in single["reason"]
+    assert calls.count("configure") == 1
+    for name in ("config.return_mode.Dual", "config.return_mode.StrongestFurthest"):
+        assert cases[name]["status"] == "blocked"
+        assert "Restoration failed" in cases[name]["reason"]
