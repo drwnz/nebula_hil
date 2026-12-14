@@ -18,7 +18,10 @@ domain is explicitly declared. There is no dependence on another node's diagnost
 Processes have finite deadlines, and each driver runs in its own session so a launch
 parent that ignores SIGINT cannot leave the node orphaned on the sensor's UDP port.
 Driver stdout is continuously drained and bounded.
-Timed-out worker groups are interrupted, then terminated/killed if needed. The parent
+Timed-out worker groups are interrupted and given longer than the worker's own
+worst-case cleanup (stopping its command, restoring a fault hook, stopping the
+driver) before being terminated/killed. Workers treat SIGTERM like SIGINT, so even
+termination unwinds their cleanup and stops the driver's separate session. The parent
 attempts fault recovery and settings restoration separately, so one failed worker
 does not silently leave the next test running against altered conditions. Paired
 hooks must be idempotent. OS-level exclusive locks coordinate local harnesses;

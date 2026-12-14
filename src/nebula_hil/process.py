@@ -13,7 +13,14 @@ class CommandError(RuntimeError):
     pass
 
 
-def stop(process, timeout=10, group=False):
+#: Default wait after SIGINT, then after SIGTERM, before escalating.
+INTERRUPT_S = 10
+TERMINATE_S = 2
+#: Longest one stop() can take with the default interrupt grace period.
+STOP_S = INTERRUPT_S + TERMINATE_S
+
+
+def stop(process, timeout=INTERRUPT_S, group=False):
     def send(sig):
         try:
             if group:
@@ -23,22 +30,26 @@ def stop(process, timeout=10, group=False):
         except ProcessLookupError:
             pass
 
-    send(signal.SIGINT)
     try:
-        process.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        send(signal.SIGTERM)
+        send(signal.SIGINT)
         try:
-            process.wait(timeout=2)
+            process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
+            send(signal.SIGTERM)
+            try:
+                process.wait(timeout=TERMINATE_S)
+            except subprocess.TimeoutExpired:
+                send(signal.SIGKILL)
+                process.wait()
+    finally:
+        if group:
+            # Reap descendants even when their parent exited before the deadline,
+            # or when a second interrupt cut this wait short.
             send(signal.SIGKILL)
-            process.wait()
-    if group:
-        # Reap descendants even when their parent exited before the deadline.
-        send(signal.SIGKILL)
 
 
-def run(argv, log, timeout, *, env=None, cwd=None):
+def run(argv, log, timeout, *, env=None, cwd=None, grace=INTERRUPT_S):
+    """Run to completion; on timeout or interrupt allow `grace` seconds of cleanup."""
     log = Path(log)
     with log.open("ab") as output:
         process = subprocess.Popen(
@@ -53,7 +64,7 @@ def run(argv, log, timeout, *, env=None, cwd=None):
         try:
             code = process.wait(timeout=timeout)
         except BaseException:
-            stop(process, group=True)
+            stop(process, timeout=grace, group=True)
             raise
         finally:
             # Commands must not leave background grandchildren behind.

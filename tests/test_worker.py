@@ -299,3 +299,31 @@ def test_configuration_case_without_an_override_observes_the_setting_alone(
         make_profile(), tmp_path, {"operation": "configure", "settings": {"return_mode": "Dual"}}
     )
     assert seen == [{"return_mode": "Dual"}]
+
+
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGINT"])
+def test_worker_signal_unwinds_through_cleanup(make_profile, tmp_path, monkeypatch, name):
+    """A terminated worker must still run each finally, or its driver is orphaned."""
+    import os
+    import signal
+    import time
+
+    sig = getattr(signal, name)
+    profile = make_profile()
+    request = tmp_path / "request.json"
+    request.write_text('{"operation": "live"}')
+    cleaned = []
+
+    def live(*args):
+        try:
+            os.kill(os.getpid(), sig)
+            time.sleep(5)
+        finally:
+            cleaned.append(True)
+
+    monkeypatch.setitem(worker.OPERATIONS, "live", live)
+    before = signal.getsignal(sig)
+    with pytest.raises(KeyboardInterrupt, match=name):
+        worker.main([str(profile.path), str(tmp_path), str(request)])
+    assert cleaned == [True]
+    assert signal.getsignal(sig) is before

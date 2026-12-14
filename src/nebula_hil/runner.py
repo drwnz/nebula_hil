@@ -18,6 +18,7 @@ from .catalog import cases
 from .process import run, sensor_lock
 from .profile import SETTINGS, Profile, positive, validate_setting
 from .report import write
+from .worker import interrupt_grace_s
 
 
 def invoke(profile, directory, operation, *, timeout=None, **options):
@@ -46,6 +47,7 @@ def invoke(profile, directory, operation, *, timeout=None, **options):
         timeout or profile.limits["command_s"],
         env=env,
         cwd=directory,
+        grace=interrupt_grace_s(profile.limits),
     )
     return json.loads((directory / "result.json").read_text())
 

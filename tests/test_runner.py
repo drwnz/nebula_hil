@@ -241,7 +241,7 @@ def test_agnocast_build_selected_by_profile(
     profile = make_profile(profile_data)
     captured = {}
 
-    def run(argv, log, timeout, *, env=None, cwd=None):
+    def run(argv, log, timeout, *, env=None, cwd=None, grace=None):
         captured["env"] = env
         (Path(cwd) / "result.json").write_text("{}")
 
@@ -351,3 +351,22 @@ def test_a_failed_baseline_blocks_the_cases_that_depend_on_it(
     assert cases["ros.passive"]["status"] == "failed"
     assert cases["ros.replay"]["status"] == "blocked"
     assert "packet capture" in cases["ros.replay"]["reason"]
+
+
+def test_worker_interrupt_grace_outlasts_its_nested_cleanup(make_profile, tmp_path, monkeypatch):
+    """SIGTERM must not reach a worker still stopping its driver or restoring a fault."""
+    from nebula_hil.process import STOP_S
+    from nebula_hil.ros_probe import CLOSE_S
+
+    profile = make_profile()
+    captured = {}
+
+    def run(argv, log, timeout, *, env=None, cwd=None, grace=None):
+        captured["grace"] = grace
+        (Path(cwd) / "result.json").write_text("{}")
+
+    monkeypatch.setattr(runner, "run", run)
+    runner.invoke(profile, tmp_path / "case", "fault")
+    # Interrupted hook, restore hook that times out, then the driver's own session.
+    worst = STOP_S + profile.limits["command_s"] + STOP_S + CLOSE_S
+    assert captured["grace"] > worst

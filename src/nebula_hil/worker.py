@@ -4,6 +4,7 @@ import argparse
 import importlib.util
 import json
 import math
+import signal
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -11,8 +12,25 @@ from pathlib import Path
 from .capture import records
 from .clouds import digest
 from .effects import ROI_UNCHANGED
-from .process import run
+from .process import STOP_S, run
 from .profile import SETTINGS, Profile, validate_setting
+
+#: Allowance for ROS executor, node and context shutdown after the driver stops.
+SHUTDOWN_MARGIN_S = 5
+
+
+def interrupt_grace_s(limits):
+    """Worst-case cleanup once the runner interrupts a worker.
+
+    The interrupted bounded command is stopped first. A disruption's `finally`
+    then runs its restore hook, bounded by command_s, which may itself need
+    stopping. Last, the probe stops the driver's own session and drains its log.
+    The runner must wait at least this long before escalating to SIGTERM, or the
+    driver is orphaned still holding the sensor's UDP port.
+    """
+    from .ros_probe import CLOSE_S
+
+    return STOP_S + limits["command_s"] + STOP_S + CLOSE_S + SHUTDOWN_MARGIN_S
 
 
 def control_module(profile):
@@ -511,15 +529,29 @@ def execute(profile, directory, request):
     return OPERATIONS[operation](profile, directory, request)
 
 
-def main():
+def interrupted(signum, frame):
+    raise KeyboardInterrupt(signal.Signals(signum).name)
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("profile")
     parser.add_argument("directory")
     parser.add_argument("request")
-    args = parser.parse_args()
-    profile = Profile.load(args.profile)
-    result = execute(profile, args.directory, json.loads(Path(args.request).read_text()))
-    (Path(args.directory) / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+    args = parser.parse_args(argv)
+    # The driver and every command run in their own sessions, beyond the runner's
+    # group signal. Both signals must unwind through each `finally` so those
+    # sessions are stopped and fault hooks restored, instead of being orphaned.
+    previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    for sig in previous:
+        signal.signal(sig, interrupted)
+    try:
+        profile = Profile.load(args.profile)
+        result = execute(profile, args.directory, json.loads(Path(args.request).read_text()))
+        (Path(args.directory) / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 if __name__ == "__main__":

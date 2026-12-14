@@ -13,6 +13,12 @@ import yaml
 
 from .capture import Capture
 from .clouds import combine, digest, measure, validate
+from .process import STOP_S
+
+#: How long close() waits for the driver log to drain after the driver stops.
+LOG_DRAIN_S = 3
+#: Longest close() spends on the driver: a full stop plus draining its log.
+CLOSE_S = STOP_S + LOG_DRAIN_S
 
 #: Each published topic carries its own field layout and angle contract:
 #: seyond_points publishes the native radian contract, while aw_points_ex
@@ -428,7 +434,7 @@ class RosProbe:
         try:
             if self.process:
                 stop(self.process, group=True)
-                self.log_thread.join(timeout=3)
+                self.log_thread.join(timeout=LOG_DRAIN_S)
                 if self.process.returncode not in (0, -signal.SIGINT, 128 + signal.SIGINT):
                     failure = RuntimeError(f"Unclean ROS shutdown: {self.process.returncode}")
         finally:

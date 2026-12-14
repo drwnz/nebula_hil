@@ -27,11 +27,11 @@ def test_run_timeout_uses_group_shutdown(tmp_path, monkeypatch):
     calls = []
 
     def stop(child, timeout=10, group=False):
-        calls.append(group)
+        calls.append((group, timeout))
         try:
             assert group, "The production timeout path must stop the process group"
         finally:
-            original(child, timeout=0.2, group=True)
+            original(child, timeout=timeout, group=True)
 
     monkeypatch.setattr(process, "stop", stop)
     with pytest.raises(subprocess.TimeoutExpired):
@@ -43,8 +43,9 @@ def test_run_timeout_uses_group_shutdown(tmp_path, monkeypatch):
             ],
             tmp_path / "timeout.log",
             0.3,
+            grace=0.2,
         )
-    assert calls == [True]
+    assert calls == [(True, 0.2)]
 
 
 def test_lock(monkeypatch, tmp_path):
@@ -98,3 +99,34 @@ def test_group_stop_reaps_grandchildren(tmp_path):
     else:
         os.kill(child, signal.SIGKILL)
         raise AssertionError("Grandchild survived the group stop and would hold the UDP port")
+
+
+def test_interrupted_group_stop_still_kills_the_group(monkeypatch):
+    """A second interrupt during the graceful wait must not orphan the group."""
+    import signal
+    import time
+
+    from nebula_hil.process import stop
+
+    child = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import signal,time;signal.signal(signal.SIGINT,signal.SIG_IGN);time.sleep(60)",
+        ],
+        start_new_session=True,
+    )
+    time.sleep(0.2)
+    real_wait = child.wait
+
+    def interrupted(timeout=None):
+        raise KeyboardInterrupt("SIGTERM")
+
+    monkeypatch.setattr(child, "wait", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        stop(child, timeout=30, group=True)
+    try:
+        assert real_wait(timeout=5) == -signal.SIGKILL
+    finally:
+        if child.poll() is None:
+            child.kill()
