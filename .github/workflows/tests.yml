@@ -55,7 +55,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v7.0.1
         with:
-          repository: tier4/nebula
+          repository: ${{ vars.NEBULA_TEST_REPOSITORY || 'drwnz/nebula' }}
           ref: ${{ vars.NEBULA_TEST_REF || 'feat/seyond-python' }}
           path: nebula
           persist-credentials: false

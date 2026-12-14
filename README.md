@@ -2,7 +2,7 @@
 
 Local, opt-in hardware testing for the **Seyond stack**: FalconK, RobinW,
 RobinE1X, and HummingbirdD1. This is a separate Git repository; it does not alter
-Nebula, its branches, or the prepared PRs. No GitHub repository or remote is created.
+Nebula, its branches, or the prepared PRs.
 
 ## Scope
 
@@ -296,10 +296,11 @@ acceptance result. No hardware tests are collected by ordinary pytest.
 
 `.github/workflows/tests.yml` runs unit/simulator contracts on Python 3.10 and 3.12
 and builds Nebula Humble for the loopback ROS smoke on every pull request. Set the
-repository variable `NEBULA_TEST_REF` to a reachable `tier4/nebula` commit or branch
-containing the Seyond stack; its initial default is `feat/seyond-python`. Until
-that branch is published the ROS job cannot pass. Pin an accepted commit for
-reproducibility and update the variable when the driver API changes. No job arms
+repository variables `NEBULA_TEST_REPOSITORY` and `NEBULA_TEST_REF` to the Nebula
+fork and commit or branch containing the Seyond stack; they default to
+`drwnz/nebula` and `feat/seyond-python`. Point them at `tier4/nebula` once the
+stack is merged there. Pin an accepted commit for reproducibility and update the
+variable when the driver API changes. No job arms
 physical hardware or invokes lab fault hooks.
 
 See [local validation results](docs/validation.md) for measured coverage, synthetic
